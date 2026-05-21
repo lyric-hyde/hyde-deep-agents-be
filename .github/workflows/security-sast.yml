@@ -1,0 +1,83 @@
+name: Security SAST Evidence
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  sast:
+    name: CodeQL or Semgrep SAST
+    runs-on: ubuntu-latest
+    env:
+      EVIDENCE_DATE: "2026-05-21"
+      EVIDENCE_DIR: security-evidence/2026-05-21
+      SARIF_PATH: security-evidence/2026-05-21/sast/codeql-results.sarif
+      CODEQL_OUTPUT: security-evidence/2026-05-21/sast/codeql-output
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare evidence directory
+        run: mkdir -p "${EVIDENCE_DIR}/sast"
+
+      - name: Initialize CodeQL
+        id: codeql-init
+        continue-on-error: true
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+
+      - name: Run CodeQL analysis
+        id: codeql-analyze
+        continue-on-error: true
+        uses: github/codeql-action/analyze@v3
+        with:
+          upload: false
+          output: ${{ env.CODEQL_OUTPUT }}
+
+      - name: Run Semgrep fallback when CodeQL is unavailable
+        if: steps.codeql-init.outcome != 'success' || steps.codeql-analyze.outcome != 'success'
+        run: |
+          python -m pip install --upgrade pip semgrep
+          semgrep scan --config p/ci --sarif --output "${EVIDENCE_DIR}/sast/semgrep-results.sarif" || true
+          test -s "${EVIDENCE_DIR}/sast/semgrep-results.sarif"
+          cp "${EVIDENCE_DIR}/sast/semgrep-results.sarif" "${SARIF_PATH}"
+          echo "SCANNER_NAME=Semgrep fallback after CodeQL unavailable" >> "$GITHUB_ENV"
+
+      - name: Mark CodeQL scanner
+        if: steps.codeql-init.outcome == 'success' && steps.codeql-analyze.outcome == 'success'
+        run: |
+          SARIF_CANDIDATE="$(find "${CODEQL_OUTPUT}" -name '*.sarif' -print -quit)"
+          test -n "${SARIF_CANDIDATE}"
+          cp "${SARIF_CANDIDATE}" "${SARIF_PATH}"
+          echo "SCANNER_NAME=CodeQL action github/codeql-action@v3" >> "$GITHUB_ENV"
+
+      - name: Verify SARIF exists
+        run: test -s "${SARIF_PATH}"
+
+      - name: Summarize SAST SARIF
+        run: |
+          python scripts/security/summarize_sarif.py \
+            --sarif "${SARIF_PATH}" \
+            --output "${EVIDENCE_DIR}/sast/summary.md" \
+            --repo-url "${{ github.server_url }}/${{ github.repository }}" \
+            --branch "${GITHUB_REF_NAME}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --scanner "${SCANNER_NAME}" \
+            --scan-timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Upload SAST evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-evidence-${{ github.sha }}
+          path: security-evidence/2026-05-21/sast
