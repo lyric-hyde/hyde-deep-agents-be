@@ -10,17 +10,21 @@ class SecurityWorkflowTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "security-sast.yml").read_text(encoding="utf-8")
 
         self.assertIn("branches: [staging]", workflow)
-        self.assertIn("github/codeql-action/init@v3", workflow)
-        self.assertIn("github/codeql-action/analyze@v3", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("FORCE_JAVASCRIPT_ACTIONS_TO_NODE24", workflow)
+        self.assertIn("github/codeql-action/init@v4", workflow)
+        self.assertIn("github/codeql-action/analyze@v4", workflow)
         self.assertIn("semgrep scan", workflow)
         self.assertIn("security-evidence/2026-05-21/sast/codeql-results.sarif", workflow)
         self.assertIn("scripts/security/summarize_sarif.py", workflow)
-        self.assertIn("upload-artifact", workflow)
+        self.assertIn("actions/upload-artifact@v7", workflow)
 
     def test_main_release_workflow_runs_protected_build_dast_trivy_and_ecr_push(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "release-main.yml").read_text(encoding="utf-8")
 
         self.assertIn("branches: [main]", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("FORCE_JAVASCRIPT_ACTIONS_TO_NODE24", workflow)
         self.assertIn("scripts/security/build_protected_context.py", workflow)
         self.assertIn("nuitka", workflow)
         self.assertNotIn("py" + "armor", workflow.lower())
