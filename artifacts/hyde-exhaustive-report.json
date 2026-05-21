@@ -1,0 +1,1063 @@
+{
+  "ok": true,
+  "run_id": "b2356ec6-9f9b-4e53-8eb7-8371bb028a3a",
+  "session_id": "ses_1b66c6a0affejHwzDyxame6Pkc",
+  "api_calls_exercised": 134,
+  "logged_api_calls_expected": 129,
+  "s3": {
+    "bucket": "asr-podman-dev-241511115902-us-east-1",
+    "prefix": "hyde-deep-agent/runs/b2356ec6-9f9b-4e53-8eb7-8371bb028a3a/trajectory/",
+    "objects": 853,
+    "category_counts": {
+      "api-calls": 165,
+      "artifacts": 2,
+      "children": 1,
+      "commits": 3,
+      "governance": 2,
+      "internal-tools": 30,
+      "manifest.json": 1,
+      "runtime-events": 572,
+      "sessions": 65,
+      "tool-calls": 12
+    },
+    "api_envelopes": 165,
+    "api_index_size": 129,
+    "internal_tool_envelopes": 30,
+    "marker_hits": {
+      "EXHAUSTIVE_CP_MARKER_20260521080746-47ce2b83": 98,
+      "exhaustive-skill-20260521080746-47ce2b83": 47,
+      "hyde-exhaustive-agent-20260521080746-47ce2b83": 106,
+      "exhaustive-source-20260521080746-47ce2b83": 40,
+      "exhaustive-policy-20260521080746-47ce2b83": 10
+    },
+    "kms_samples": [
+      {
+        "key": "api-calls/000001.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000002.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000003.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000004.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000005.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000006.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000007.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000008.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000009.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000010.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000011.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000012.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000013.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000014.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000015.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000016.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000017.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000018.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000019.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000020.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000021.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000022.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000023.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000024.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000025.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000026.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000027.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000028.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000029.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000030.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000031.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000032.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000033.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000034.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000035.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000036.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000037.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000038.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000039.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000040.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000041.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000042.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000043.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000044.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000045.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000046.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000047.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000048.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000049.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      },
+      {
+        "key": "api-calls/000050.json",
+        "sse": "aws:kms",
+        "has_kms_key": true
+      }
+    ],
+    "event_types": {
+      "api.call": 160,
+      "artifact.write": 2,
+      "governance.decision": 2,
+      "graph.export": 1,
+      "graph_patch.commit": 2,
+      "internal_tool.artifacts:write.request": 2,
+      "internal_tool.artifacts:write.response": 2,
+      "internal_tool.governance:evaluate.request": 2,
+      "internal_tool.governance:evaluate.response": 2,
+      "internal_tool.graph-patches:commit.request": 2,
+      "internal_tool.graph-patches:commit.response": 2,
+      "internal_tool.graph-patches:list.request": 2,
+      "internal_tool.graph-patches:list.response": 2,
+      "internal_tool.graph-patches:propose.request": 4,
+      "internal_tool.graph-patches:propose.response": 4,
+      "internal_tool.graph:export.request": 1,
+      "internal_tool.graph:export.response": 1,
+      "internal_tool.source-manifest:create.request": 2,
+      "internal_tool.source-manifest:create.response": 2,
+      "message.part.snapshot": 49,
+      "message.snapshot": 14,
+      "run.execution_mode": 1,
+      "runtime.http": 63,
+      "runtime.sse.close": 1,
+      "runtime.sse.event": 502,
+      "runtime.sse.open": 1,
+      "session.child.snapshot": 1,
+      "session.diff.snapshot": 2,
+      "session.snapshot": 2,
+      "session.todos.snapshot": 2,
+      "sse.run_event": 5,
+      "tool_call.snapshot": 12
+    }
+  },
+  "openapi": {
+    "openapi_operations": 147,
+    "exercised_operations": 128,
+    "skipped_routes": [
+      {
+        "route": "/v1/sessions/{session_id}/messages/{message_id}",
+        "reason": "runtime returned no addressable message"
+      },
+      {
+        "route": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}",
+        "reason": "runtime returned no addressable part"
+      },
+      {
+        "route": "/v1/admin/credentials/{provider_id}",
+        "reason": "would mutate provider credentials"
+      },
+      {
+        "route": "/v1/admin/runtime-config",
+        "reason": "would mutate live OpenCode runtime config"
+      },
+      {
+        "route": "/v1/admin/runtimes/{runtime_id}:dispose",
+        "reason": "would dispose live runtime"
+      },
+      {
+        "route": "/v1/admin/runtimes:dispose-all",
+        "reason": "would dispose all live runtime instances"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:prompt",
+        "reason": "would trigger an additional LLM turn beyond coverage run"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:prompt-async",
+        "reason": "would trigger an additional LLM turn beyond coverage run"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:command",
+        "reason": "would trigger an additional model command"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:fork",
+        "reason": "would clone runtime session state"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:summarize",
+        "reason": "would trigger an additional LLM summary"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:revert",
+        "reason": "requires a real message part and mutates session state"
+      },
+      {
+        "route": "/v1/sessions/{session_id}:unrevert",
+        "reason": "requires a prior revert and mutates session state"
+      },
+      {
+        "route": "/v1/sessions/{session_id}/messages/{message_id}",
+        "reason": "DELETE would mutate captured run evidence"
+      },
+      {
+        "route": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}",
+        "reason": "DELETE would mutate captured run evidence"
+      },
+      {
+        "route": "/v1/runtimes/{runtime_id}:stop",
+        "reason": "would stop live runtime before verification completes"
+      },
+      {
+        "route": "/v1/runtimes/{runtime_id}:restart",
+        "reason": "would restart live runtime and invalidate session evidence"
+      },
+      {
+        "route": "/v1/runtimes/{runtime_id}:start",
+        "reason": "already covered by control-plane activation and runtime health checks"
+      }
+    ],
+    "uncovered_operations": [],
+    "all_operations": [
+      {
+        "method": "DELETE",
+        "path": "/v1/admin/credentials/{provider_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/admin/terminals/{terminal_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/agents/{agent_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/control-planes/{control_plane_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/data-sources/{source_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/sessions/{session_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/sessions/{session_id}/messages/{message_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}"
+      },
+      {
+        "method": "DELETE",
+        "path": "/v1/skills/{skill_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/admin/terminals"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/admin/terminals/{terminal_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/agents"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/approvals"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/commands"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/control-planes"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/control-planes/{control_plane_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/data-sources"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/data-sources/{source_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/governance/policies"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/governance/policies/{policy_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/graphs/{tenant_id}:export"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/health"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/liveness"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/mcp"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/patches"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/patches/{patch_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/providers"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/questions"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/readiness"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/resources"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/review-items"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/artifacts"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/diff"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/events"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/logs"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/messages"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/patches"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/todos"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/trajectory"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/trajectory/sessions/{session_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/agents"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/config"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/events"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/health"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/mcp"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/resources"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/runtimes/{runtime_id}/tools"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/search/files"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/search/symbols"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/search/text"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/status"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/children"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/diff"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/messages"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/messages/{message_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/todos"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/skills"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/skills/{skill_id}"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/status"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/tools"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/tools/ids"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/current"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/files"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/files/content"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/files/status"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/path"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/vcs"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/vcs/diff"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/vcs/diff/raw"
+      },
+      {
+        "method": "GET",
+        "path": "/v1/workspace/vcs/status"
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/admin/runtime-config"
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/control-planes/{control_plane_id}"
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/data-sources/{source_id}"
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/sessions/{session_id}"
+      },
+      {
+        "method": "PATCH",
+        "path": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/admin/runtimes/{runtime_id}:dispose"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/admin/runtimes:dispose-all"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/admin/terminals"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/admin/terminals/{terminal_id}:connect-token"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}:render"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}:validate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/approvals/{approval_id}:reply"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/control-planes"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/control-planes/{control_plane_id}:activate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/control-planes/{control_plane_id}:render-runtime"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/control-planes/{control_plane_id}:rollback"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/control-planes/{control_plane_id}:validate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/data-sources"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/data-sources/{source_id}:scan"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/governance/policies"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/governance/policies/{policy_id}:test"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/graphs:diff"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/graphs:import"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/artifacts:write"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/governance:evaluate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/graph-patches:commit"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/graph-patches:list"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/graph-patches:propose"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/graph:export"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/internal/tools/source-manifest:create"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/patches"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/patches/{patch_id}:apply"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/patches/{patch_id}:approve"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/patches/{patch_id}:reject"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/patches/{patch_id}:validate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/questions/{question_id}:reject"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/questions/{question_id}:reply"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/review-items/{item_id}:approve"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/review-items/{item_id}:claim"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/review-items/{item_id}:escalate"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/review-items/{item_id}:reject"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runs"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}:cancel"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}:pause"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}:resume"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}:retry"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runtimes"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runtimes/{runtime_id}:restart"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runtimes/{runtime_id}:start"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/runtimes/{runtime_id}:stop"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:abort"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:command"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:fork"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:prompt"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:prompt-async"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:revert"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:share"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:shell"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:summarize"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:unrevert"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}:unshare"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/skills"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/admin/credentials/{provider_id}"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/admin/terminals/{terminal_id}"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/agents/{agent_id}"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/control-planes/{control_plane_id}"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/data-sources/{source_id}"
+      },
+      {
+        "method": "PUT",
+        "path": "/v1/skills/{skill_id}"
+      }
+    ]
+  },
+  "skipped": [
+    {
+      "route": "/v1/sessions/{session_id}/messages/{message_id}",
+      "reason": "runtime returned no addressable message"
+    },
+    {
+      "route": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}",
+      "reason": "runtime returned no addressable part"
+    },
+    {
+      "route": "/v1/admin/credentials/{provider_id}",
+      "reason": "would mutate provider credentials"
+    },
+    {
+      "route": "/v1/admin/runtime-config",
+      "reason": "would mutate live OpenCode runtime config"
+    },
+    {
+      "route": "/v1/admin/runtimes/{runtime_id}:dispose",
+      "reason": "would dispose live runtime"
+    },
+    {
+      "route": "/v1/admin/runtimes:dispose-all",
+      "reason": "would dispose all live runtime instances"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:prompt",
+      "reason": "would trigger an additional LLM turn beyond coverage run"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:prompt-async",
+      "reason": "would trigger an additional LLM turn beyond coverage run"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:command",
+      "reason": "would trigger an additional model command"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:fork",
+      "reason": "would clone runtime session state"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:summarize",
+      "reason": "would trigger an additional LLM summary"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:revert",
+      "reason": "requires a real message part and mutates session state"
+    },
+    {
+      "route": "/v1/sessions/{session_id}:unrevert",
+      "reason": "requires a prior revert and mutates session state"
+    },
+    {
+      "route": "/v1/sessions/{session_id}/messages/{message_id}",
+      "reason": "DELETE would mutate captured run evidence"
+    },
+    {
+      "route": "/v1/sessions/{session_id}/messages/{message_id}/parts/{part_id}",
+      "reason": "DELETE would mutate captured run evidence"
+    },
+    {
+      "route": "/v1/runtimes/{runtime_id}:stop",
+      "reason": "would stop live runtime before verification completes"
+    },
+    {
+      "route": "/v1/runtimes/{runtime_id}:restart",
+      "reason": "would restart live runtime and invalidate session evidence"
+    },
+    {
+      "route": "/v1/runtimes/{runtime_id}:start",
+      "reason": "already covered by control-plane activation and runtime health checks"
+    }
+  ]
+}

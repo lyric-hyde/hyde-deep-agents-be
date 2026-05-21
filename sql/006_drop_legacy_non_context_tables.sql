@@ -1,0 +1,8 @@
+DROP TABLE IF EXISTS hyde_run_events CASCADE;
+DROP TABLE IF EXISTS hyde_runs CASCADE;
+DROP TABLE IF EXISTS runtime_sessions CASCADE;
+DROP TABLE IF EXISTS runtime_instances CASCADE;
+DROP TABLE IF EXISTS control_plane_revisions CASCADE;
+DROP TABLE IF EXISTS review_items CASCADE;
+DROP TABLE IF EXISTS idempotency_records CASCADE;
+DROP TABLE IF EXISTS agent_runs CASCADE;
