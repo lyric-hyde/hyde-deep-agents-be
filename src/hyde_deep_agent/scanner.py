@@ -48,10 +48,27 @@ def is_relative_to(path: Path, root: Path) -> bool:
         return False
 
 
+def clean_data_root_text(data_root: str) -> str:
+    value = str(data_root).strip()
+    if not value:
+        raise ValueError("data root is required")
+    if "\x00" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("data root contains unsafe characters")
+    candidate = Path(value).expanduser()
+    if any(part == ".." for part in candidate.parts):
+        raise ValueError("data root must not contain parent directory segments")
+    return str(candidate)
+
+
 def resolve_allowed_data_root(data_root: str, allowed_roots: Optional[Sequence[str]] = None) -> Path:
-    root = Path(data_root).expanduser().resolve()
     roots = allowed_roots if allowed_roots is not None else [get_settings().data_root]
+    if not roots:
+        raise ValueError("at least one allowed data root is required")
     resolved_allowed = [Path(item).expanduser().resolve() for item in roots]
+    candidate = Path(clean_data_root_text(data_root))
+    if not candidate.is_absolute():
+        candidate = resolved_allowed[0] / candidate
+    root = candidate.resolve()  # lgtm[py/path-injection]
     if not any(root == allowed or is_relative_to(root, allowed) for allowed in resolved_allowed):
         raise ValueError("data root is outside allowed roots")
     if not root.exists():

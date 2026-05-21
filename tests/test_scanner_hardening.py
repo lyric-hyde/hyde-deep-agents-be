@@ -40,6 +40,21 @@ class ScannerHardeningTests(unittest.TestCase):
 
         self.assertEqual(len(manifest.files), 1)
 
+    def test_relative_scan_root_is_anchored_to_allowed_root(self) -> None:
+        with tempfile.TemporaryDirectory() as allowed:
+            nested = Path(allowed, "nested")
+            nested.mkdir()
+            Path(nested, "file.txt").write_text("content", encoding="utf-8")
+
+            manifest = scan_data_root("nested", allowed_roots=[allowed])
+
+        self.assertEqual([item.path for item in manifest.files], ["file.txt"])
+
+    def test_scan_rejects_parent_directory_segments(self) -> None:
+        with tempfile.TemporaryDirectory() as allowed:
+            with self.assertRaises(ValueError):
+                scan_data_root("../outside", allowed_roots=[allowed])
+
     def test_unknown_data_source_id_does_not_fall_back_to_default_local(self) -> None:
         control_plane = default_control_plane()
 

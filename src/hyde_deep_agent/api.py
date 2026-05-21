@@ -444,6 +444,10 @@ def model_proxy_models(request: Request) -> Dict[str, Any]:
     return BedrockOpenAIProxy().models()
 
 
+def model_proxy_client_error() -> Dict[str, str]:
+    return {"error": "upstream model proxy request failed"}
+
+
 @app.post("/v1/model-proxy/openai/chat/completions")
 async def model_proxy_chat_completions(request: Request) -> Any:
     require_loopback_client(request)
@@ -475,8 +479,8 @@ async def model_proxy_chat_completions(request: Request) -> Any:
                         upstream_request=upstream_request,
                         upstream_response={"litellm_chunks": chunks},
                     )
-                except Exception as exc:
-                    error_payload = {"error": "%s: %s" % (type(exc).__name__, exc)}
+                except Exception:
+                    error_payload = model_proxy_client_error()
                     record_model_proxy_envelope(
                         run_id=run_id,
                         request_payload=payload,
@@ -503,8 +507,8 @@ async def model_proxy_chat_completions(request: Request) -> Any:
             upstream_response=upstream_response,
         )
         return JSONResponse(response_payload)
-    except Exception as exc:
-        error_payload = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    except Exception:
+        error_payload = model_proxy_client_error()
         record_model_proxy_envelope(
             run_id=run_id,
             request_payload=payload,
