@@ -164,6 +164,21 @@ class ModelProxyTests(unittest.TestCase):
         for agent_config in config["agent"].values():
             self.assertTrue(agent_config["model"].startswith("%s/" % HYDE_BEDROCK_PROXY_PROVIDER))
 
+    def test_rendered_runtime_permissions_do_not_include_shell_tools(self) -> None:
+        config = render_config(default_control_plane())
+
+        self.assertIsInstance(config["permission"], dict)
+        self.assertNotEqual(config["permission"], "allow")
+        self.assertNotIn("bash", config["permission"])
+        self.assertNotIn("external_directory", config["permission"])
+        for command in config["command"].values():
+            self.assertNotIn("bash", command["template"].lower())
+        for agent_config in config["agent"].values():
+            permissions = agent_config["permission"]
+            self.assertIsInstance(permissions, dict)
+            self.assertNotIn("bash", permissions)
+            self.assertNotIn("external_directory", permissions)
+
     def test_runtime_model_selector_keeps_api_semantics_but_maps_runtime_provider(self) -> None:
         self.assertEqual(
             runtime_model(ModelSelector(provider="amazon-bedrock", model="model-1")),

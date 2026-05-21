@@ -11,6 +11,8 @@ def active_data_sources(control_plane: ControlPlaneResource, data_source_ids: Op
     sources = [source for source in control_plane.spec.data_sources if source.enabled]
     if ids:
         sources = [source for source in sources if source.name in ids]
+        if not sources:
+            raise ValueError("no enabled data sources match requested ids: %s" % ", ".join(sorted(ids)))
     if not sources:
         settings = get_settings()
         sources = [DataSourceSpec(name="default-local", root=settings.data_root)]

@@ -30,7 +30,7 @@ def default_control_plane() -> ControlPlaneResource:
         ),
         model=model,
         skills=["governance-gate", "context-graph"],
-        tools=["task", "read", "glob", "grep", "list", "bash", "webfetch", "websearch", "skill"],
+        tools=["task", "read", "glob", "grep", "list", "webfetch", "websearch", "skill"],
         steps=48,
         max_concurrent_tasks=settings.max_workers,
     )
@@ -130,7 +130,7 @@ def default_control_plane() -> ControlPlaneResource:
             subagents=subagents,
             skills=skills,
             data_sources=data_sources,
-            runtime=RuntimeSpec(permission_profile="yolo", host=settings.runtime_host, port=settings.runtime_port),
+            runtime=RuntimeSpec(permission_profile=settings.runtime_permission_profile, host=settings.runtime_host, port=settings.runtime_port),
             aws=AwsIntegrationConfig(
                 region=settings.aws_region,
                 s3_bucket=settings.s3_bucket,

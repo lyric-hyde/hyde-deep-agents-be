@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     workspace_root: Path = Path("/tmp/hyde-deep-agent/workspace")
     runtime_host: str = "127.0.0.1"
     runtime_port: int = Field(default=4096, ge=1, le=65535)
-    runtime_permission_profile: str = "yolo"
+    runtime_permission_profile: str = "restricted"
     control_plane_id: str = "default"
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8080, ge=1, le=65535)
@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     bedrock_max_tokens: int = Field(default=1200, ge=128, le=8192)
     bedrock_temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     opencode_command: str = "opencode"
+    admin_token: Optional[str] = Field(default=None, repr=False)
 
     @classmethod
     def load(cls) -> "Settings":

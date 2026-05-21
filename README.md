@@ -82,12 +82,13 @@ Build:
 docker build -t hyde-deep-agent:latest .
 ```
 
-Run on the EC2 instance. The container must be able to reach IMDS for the instance role credentials and the mounted data root:
+Run on the EC2 instance. Mount data sources read-only and use a separate writable workspace for execution state:
 
 ```bash
 docker run --rm -p 8080:8080 \
   -v /home/ec2-user/data:/home/ec2-user/data:ro \
   -v /opt/asr-docker-dev:/opt/asr-docker-dev:ro \
+  -v hyde-deep-agent-workspace:/workspace \
   hyde-deep-agent:latest
 ```
 

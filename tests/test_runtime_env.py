@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from hyde_deep_agent.config import Settings
 from hyde_deep_agent.defaults import default_control_plane
+from hyde_deep_agent.opencode_render import agent_permission_rules
 from hyde_deep_agent.opencode_runtime import RuntimeManager
 from hyde_deep_agent.store import store
 
@@ -33,11 +34,13 @@ class RuntimeEnvironmentTests(unittest.TestCase):
     def test_opencode_subprocess_env_does_not_inherit_parent_secrets(self) -> None:
         captured_env = {}
         captured_command = []
+        captured_cwd = []
         health_kwargs = []
 
         def fake_popen(command, **kwargs):
             captured_command.extend(command)
             captured_env.update(kwargs["env"])
+            captured_cwd.append(kwargs["cwd"])
             return FakeProcess()
 
         health_responses = [FakeHealthResponse(503), FakeHealthResponse(200)]
@@ -72,6 +75,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         self.assertEqual(instance.status, "running")
         self.assertEqual(instance.url, "http://127.0.0.1:4096")
         self.assertEqual(captured_command, ["opencode", "serve", "--hostname", "127.0.0.1", "--port", "4096"])
+        self.assertEqual(captured_cwd, [str(Path(tmp) / "default")])
         self.assertTrue(all("auth" not in kwargs for kwargs in health_kwargs))
         self.assertEqual(json.loads(captured_env["OPENCODE_CONFIG_CONTENT"])["server"], {"hostname": "127.0.0.1", "port": 4096})
         self.assertEqual(captured_env["HYDE_TOOL_BASE_URL"], "http://127.0.0.1:8080")
@@ -91,6 +95,32 @@ class RuntimeEnvironmentTests(unittest.TestCase):
             "UNRELATED_SECRET",
         }
         self.assertTrue(forbidden.isdisjoint(captured_env), captured_env)
+
+    def test_runtime_workspace_must_not_live_under_data_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_root = Path(tmp) / "data"
+            data_root.mkdir()
+            settings = Settings(data_root=str(data_root), workspace_root=data_root / "workspace")
+            manager = RuntimeManager(settings)
+
+            with self.assertRaises(ValueError):
+                manager.start(default_control_plane())
+
+    def test_runtime_id_must_be_safe_path_segment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(workspace_root=Path(tmp))
+            manager = RuntimeManager(settings)
+
+            for runtime_id in (".", "..", "bad/runtime", "bad\\runtime"):
+                with self.subTest(runtime_id=runtime_id):
+                    with self.assertRaises(ValueError):
+                        manager.workspace_for(runtime_id)
+
+    def test_restricted_profile_ignores_widening_agent_override(self) -> None:
+        rules = agent_permission_rules("restricted", {"*": "allow", "bash": "allow", "read": "allow"})
+
+        self.assertEqual(rules["*"], "deny")
+        self.assertNotIn("bash", rules)
 
 
 if __name__ == "__main__":

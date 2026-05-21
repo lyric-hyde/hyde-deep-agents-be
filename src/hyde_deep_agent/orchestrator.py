@@ -127,7 +127,7 @@ class HydeOrchestrator:
             "You are the OpenCode Hyde orchestrator. Perform Plan -> Execute -> Merge entirely through OpenCode agents/subagents and Hyde tools.%s\n"
             "Do not use deterministic Python scouts. Do not write directly to RDS or S3.\n\n"
             "Required tool workflow:\n"
-            "1. Inspect the configured data sources using OpenCode read/glob/grep/list/bash tools.\n"
+            "1. Inspect the configured data sources using OpenCode read/glob/grep/list tools.\n"
             "2. Delegate to configured subagents with task for dataset profiling, source reflection, query-log analysis, contracts, and any control-plane-defined work.\n"
             "3. Call `python .opencode/tools/hyde_tool.py source-manifest:create '{\"run_id\":\"%s\",\"limit\":%s}'`.\n"
             "4. Create concise structured graph patches from your and subagent findings. Each patch must include `run_id`, `scout_name`, `nodes`, `edges`, `policy_entries`, `proposed_tags`, and `source_refs`.\n"

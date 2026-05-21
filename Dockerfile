@@ -36,7 +36,7 @@ COPY build/protected/app /app/protected
 
 RUN groupadd --system hyde \
     && useradd --system --gid hyde --create-home --home-dir /home/hyde --shell /usr/sbin/nologin hyde \
-    && mkdir -p /workspace /home/hyde \
+    && mkdir -p /app /workspace /home/hyde \
     && chown -R hyde:hyde /workspace /home/hyde \
     && test ! -d /app/src && test -z "$(find /app/protected -name '*.py' -print -quit)"
 

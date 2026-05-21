@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -8,6 +9,9 @@ from pydantic import BaseModel
 
 from hyde_deep_agent.aws_clients import AwsClients, get_aws_clients
 from hyde_deep_agent.config import Settings, get_settings
+
+
+SAFE_KEY_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
 
 
 def _json_default(value: Any) -> Any:
@@ -18,15 +22,39 @@ def _json_default(value: Any) -> Any:
     return str(value)
 
 
+def _clean_prefix(prefix: str) -> str:
+    value = prefix.strip("/")
+    if not value:
+        return ""
+    for segment in value.split("/"):
+        _clean_segment(segment)
+    return value
+
+
+def _clean_segment(part: str) -> str:
+    value = str(part).strip("/")
+    if (
+        not value
+        or value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or "\x00" in value
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+        or not SAFE_KEY_SEGMENT_RE.match(value)
+    ):
+        raise ValueError("unsafe S3 key segment: %r" % part)
+    return value
+
+
 class S3Store:
     def __init__(self, settings: Optional[Settings] = None, aws: Optional[AwsClients] = None) -> None:
         self.settings = settings or get_settings()
         self.aws = aws or get_aws_clients()
 
     def key(self, *parts: str) -> str:
-        clean = [self.settings.s3_base_prefix]
-        clean.extend(part.strip("/") for part in parts if part)
-        return "/".join(clean)
+        clean = [_clean_prefix(self.settings.s3_base_prefix)]
+        clean.extend(_clean_segment(part) for part in parts if part)
+        return "/".join(part for part in clean if part)
 
     def uri(self, key: str) -> str:
         return "s3://%s/%s" % (self.settings.s3_bucket, key)
@@ -75,9 +103,7 @@ class S3Store:
         return self.key("tenants", self.settings.tenant_id, "runs")
 
     def run_key(self, run_id: str, *parts: str) -> str:
-        clean = [self.run_index_prefix(), run_id.strip("/")]
-        clean.extend(part.strip("/") for part in parts if part)
-        return "/".join(clean)
+        return self.key("tenants", self.settings.tenant_id, "runs", run_id, *parts)
 
     def write_run_index(self, run_id: str, payload: Dict[str, Any]) -> str:
         payload = dict(payload)
