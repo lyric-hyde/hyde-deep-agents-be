@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from hyde_deep_agent.config import (
     DEFAULT_BEDROCK_MODEL_ID,
@@ -15,10 +16,27 @@ from hyde_deep_agent.config import (
     DEFAULT_RDS_SECRET_ID,
     DEFAULT_TENANT_ID,
 )
+from hyde_deep_agent.runtime_security import validate_loopback_host
+
+
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def validate_identifier(value: str) -> str:
+    if not IDENTIFIER_RE.match(value):
+        raise ValueError("identifier must match %s" % IDENTIFIER_RE.pattern)
+    return value
+
+
+def validate_slug(value: str) -> str:
+    if not SLUG_RE.match(value):
+        raise ValueError("name must match %s" % SLUG_RE.pattern)
+    return value
 
 
 class ResourceMetadata(BaseModel):
@@ -32,6 +50,11 @@ class ResourceMetadata(BaseModel):
     etag: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+    @field_validator("id")
+    @classmethod
+    def id_must_be_safe_identifier(cls, value: str) -> str:
+        return validate_identifier(value)
 
 
 class RuntimePermissionProfile(str, Enum):
@@ -80,6 +103,11 @@ class AgentSpec(BaseModel):
     delegation_triggers: List[str] = Field(default_factory=list)
     options: Dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("name")
+    @classmethod
+    def name_must_be_slug(cls, value: str) -> str:
+        return validate_slug(value)
+
 
 class AgentResource(BaseModel):
     api_version: str = "hyde.ai/v1"
@@ -92,11 +120,16 @@ class AgentResource(BaseModel):
 class SkillSpec(BaseModel):
     name: str
     description: str
-    body: str
+    body: str = Field(max_length=200000)
     license: Optional[str] = None
     compatibility: str = "opencode"
     metadata: Dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def name_must_be_slug(cls, value: str) -> str:
+        return validate_slug(value)
 
 
 class SkillResource(BaseModel):
@@ -126,6 +159,11 @@ class DataSourceSpec(BaseModel):
     scout_types: List[str] = Field(default_factory=lambda: ["dataset", "source", "query", "contracts"])
     enabled: bool = True
 
+    @field_validator("name")
+    @classmethod
+    def name_must_be_safe_identifier(cls, value: str) -> str:
+        return validate_identifier(value)
+
 
 class DataSourceResource(BaseModel):
     api_version: str = "hyde.ai/v1"
@@ -152,6 +190,11 @@ class RuntimeSpec(BaseModel):
     autoupdate: bool = False
     config: Dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("host")
+    @classmethod
+    def host_must_be_loopback(cls, value: str) -> str:
+        return validate_loopback_host(value)
+
 
 class GovernancePolicy(BaseModel):
     id: str
@@ -159,6 +202,11 @@ class GovernancePolicy(BaseModel):
     effect: str = "allow"
     condition: Dict[str, Any] = Field(default_factory=dict)
     message: Optional[str] = None
+
+    @field_validator("id")
+    @classmethod
+    def id_must_be_safe_identifier(cls, value: str) -> str:
+        return validate_identifier(value)
 
 
 class ControlPlaneSpec(BaseModel):

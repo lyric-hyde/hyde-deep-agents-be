@@ -1,0 +1,71 @@
+name: Security SAST Evidence
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+jobs:
+  sast:
+    name: CodeQL SAST
+    runs-on: ubuntu-latest
+    env:
+      EVIDENCE_DATE: "2026-05-21"
+      EVIDENCE_DIR: security-evidence/2026-05-21
+      SARIF_PATH: security-evidence/2026-05-21/sast/codeql-results.sarif
+      CODEQL_OUTPUT: security-evidence/2026-05-21/sast/codeql-output
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Prepare evidence directory
+        run: mkdir -p "${EVIDENCE_DIR}/sast"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: python
+
+      - name: Run CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          upload: false
+          output: ${{ env.CODEQL_OUTPUT }}
+
+      - name: Collect CodeQL SARIF
+        run: |
+          SARIF_CANDIDATE="$(find "${CODEQL_OUTPUT}" -name '*.sarif' -print -quit)"
+          test -n "${SARIF_CANDIDATE}"
+          cp "${SARIF_CANDIDATE}" "${SARIF_PATH}"
+          echo "SCANNER_NAME=CodeQL action github/codeql-action@v4" >> "$GITHUB_ENV"
+
+      - name: Verify SARIF exists
+        run: test -s "${SARIF_PATH}"
+
+      - name: Summarize SAST SARIF
+        run: |
+          python scripts/security/summarize_sarif.py \
+            --sarif "${SARIF_PATH}" \
+            --output "${EVIDENCE_DIR}/sast/summary.md" \
+            --repo-url "${{ github.server_url }}/${{ github.repository }}" \
+            --branch "${GITHUB_REF_NAME}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --scanner "${SCANNER_NAME}" \
+            --scan-timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Upload SAST evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: sast-evidence-${{ github.sha }}
+          path: security-evidence/2026-05-21/sast

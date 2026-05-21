@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import ipaddress
 import json
 import re
 import time
@@ -8,8 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response, WebSocket
-from fastapi.openapi.utils import get_openapi
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
@@ -31,8 +33,8 @@ from hyde_deep_agent.api_models import (
     RunCreateRequest,
     RunEvent,
     SessionResource,
-    ShellRequest,
     SkillResource,
+    validate_identifier,
 )
 from hyde_deep_agent.aws_clients import get_aws_clients
 from hyde_deep_agent.config import get_settings
@@ -41,10 +43,11 @@ from hyde_deep_agent.db import ContextGraphDb
 from hyde_deep_agent.export import export_graph_to_s3
 from hyde_deep_agent.governance import GovernanceGate
 from hyde_deep_agent.opencode_client import RuntimeClient, RuntimeRequestError
-from hyde_deep_agent.opencode_render import render_config
-from hyde_deep_agent.opencode_runtime import RuntimeManager
+from hyde_deep_agent.model_proxy import BedrockOpenAIProxy, extract_run_id, sse_done, sse_from_litellm_chunk
+from hyde_deep_agent.opencode_render import render_config, runtime_model_selector
+from hyde_deep_agent.opencode_runtime import RuntimeManager, validate_runtime_id
 from hyde_deep_agent.orchestrator import HydeOrchestrator
-from hyde_deep_agent.scanner import scan_data_root
+from hyde_deep_agent.scanner import resolve_allowed_data_root, scan_data_root
 from hyde_deep_agent.s3_store import S3Store
 from hyde_deep_agent.store import store
 from hyde_deep_agent.trajectory import TrajectoryRecorder
@@ -55,60 +58,35 @@ app = FastAPI(
     title="Hyde Deep Agent Control Plane API",
     version="0.1.0",
     openapi_version="3.1.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
-PUBLIC_PATH_PREFIXES = ("/docs", "/redoc", "/openapi.json", "/v1/health", "/v1/liveness")
+PUBLIC_PATH_PREFIXES = ("/v1/health", "/v1/liveness", "/v1/readiness")
 RUN_PATH_RE = re.compile(r"^/v1/runs/([^/:]+)")
 SESSION_PATH_RE = re.compile(r"^/v1/sessions/([^/:]+)")
-
-
-def custom_openapi() -> Dict[str, Any]:
-    if app.openapi_schema:
-        return app.openapi_schema
-    schema = get_openapi(
-        title=app.title,
-        version=app.version,
-        openapi_version=app.openapi_version,
-        routes=app.routes,
-    )
-    schema.setdefault("components", {}).setdefault("securitySchemes", {})["HydeBearer"] = {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "local-admin-token",
-        "description": "PoC local admin token. Default: hyde-local-admin.",
-    }
-    for path, path_item in schema.get("paths", {}).items():
-        if path.startswith("/v1/") and path not in {"/v1/health", "/v1/liveness"}:
-            for operation in path_item.values():
-                if isinstance(operation, dict):
-                    operation.setdefault("security", [{"HydeBearer": []}])
-    app.openapi_schema = schema
-    return app.openapi_schema
-
-
-app.openapi = custom_openapi
-
-
-@app.middleware("http")
-async def require_api_token(request: Request, call_next: Any) -> Any:
-    settings = get_settings()
-    if request.url.path.startswith(PUBLIC_PATH_PREFIXES) or not settings.api_token:
-        return await call_next(request)
-    auth = request.headers.get("authorization", "")
-    token = auth.removeprefix("Bearer ").strip()
-    if token != settings.api_token and request.headers.get("x-hyde-token") != settings.api_token:
-        return JSONResponse(status_code=401, content={"detail": "missing or invalid Hyde API token"})
-    return await call_next(request)
+SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ALLOWED_CREDENTIAL_PROVIDERS = {"amazon-bedrock"}
+TERMINAL_RUN_STATUSES = {"cancelled", "failed", "succeeded"}
 
 
 @app.middleware("http")
 async def record_run_scoped_api_calls(request: Request, call_next: Any) -> Any:
+    if not request.url.path.startswith("/v1/"):
+        return await call_next(request)
     if request.url.path.startswith(PUBLIC_PATH_PREFIXES):
         return await call_next(request)
+    if request.url.path.startswith("/v1/model-proxy/"):
+        return await call_next(request)
+    if not request_is_authorized(request):
+        return JSONResponse(status_code=403, content={"detail": "route requires loopback or admin authorization"})
     started = time.perf_counter()
     started_at = datetime_iso()
-    body_bytes = await request.body()
+    content_length = request.headers.get("content-length")
+    should_buffer_body = request.method not in {"GET", "HEAD", "OPTIONS"} and content_length not in {None, "0"}
+    body_bytes = await request.body() if should_buffer_body else b""
     request_payload = decode_json_body(body_bytes)
     if request_payload is None and request.query_params:
         request_payload = {"query": dict(request.query_params)}
@@ -119,16 +97,17 @@ async def record_run_scoped_api_calls(request: Request, call_next: Any) -> Any:
         query=dict(request.query_params),
     )
 
-    body_replayed = False
+    if body_bytes:
+        body_replayed = False
 
-    async def receive() -> Dict[str, Any]:
-        nonlocal body_replayed
-        if body_replayed:
-            return {"type": "http.disconnect"}
-        body_replayed = True
-        return {"type": "http.request", "body": body_bytes, "more_body": False}
+        async def receive() -> Dict[str, Any]:
+            nonlocal body_replayed
+            if body_replayed:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            body_replayed = True
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
 
-    request._receive = receive  # type: ignore[attr-defined]
+        request._receive = receive  # type: ignore[attr-defined]
     try:
         response = await call_next(request)
     except Exception as exc:
@@ -193,11 +172,12 @@ async def runtime_request_exception_handler(_: Any, exc: RuntimeRequestError) ->
 
 
 def runtime_client(runtime_id: str = "default") -> RuntimeClient:
+    runtime_id = require_safe_runtime_id(runtime_id)
     settings = get_settings()
     instance = RuntimeManager(settings).get_instance(runtime_id)
     if instance is None:
         raise not_found("runtime", runtime_id)
-    return RuntimeClient(instance.url, password=settings.runtime_password)
+    return RuntimeClient(instance.url)
 
 
 def datetime_iso() -> str:
@@ -225,13 +205,13 @@ def run_id_from_request(
     query = query or {}
     header_run_id = headers.get("x-hyde-run-id") or headers.get("X-Hyde-Run-Id")
     if header_run_id:
-        return str(header_run_id)
+        return safe_run_id_or_none(str(header_run_id))
     query_run_id = query.get("run_id") or query.get("runId")
     if query_run_id:
-        return str(query_run_id)
+        return safe_run_id_or_none(str(query_run_id))
     match = RUN_PATH_RE.match(path)
     if match:
-        return match.group(1)
+        return safe_run_id_or_none(match.group(1))
     session_match = SESSION_PATH_RE.match(path)
     if session_match:
         session_id = session_match.group(1)
@@ -241,10 +221,10 @@ def run_id_from_request(
     if isinstance(payload, dict):
         run_id = payload.get("run_id") or payload.get("runId")
         if run_id:
-            return str(run_id)
+            return safe_run_id_or_none(str(run_id))
         context = payload.get("context")
         if isinstance(context, dict) and context.get("run_id"):
-            return str(context["run_id"])
+            return safe_run_id_or_none(str(context["run_id"]))
     return None
 
 
@@ -252,14 +232,16 @@ def run_id_from_response(payload: Any) -> Optional[str]:
     if isinstance(payload, dict):
         run_id = payload.get("runId") or payload.get("run_id")
         if run_id:
-            return str(run_id)
+            return safe_run_id_or_none(str(run_id))
     return None
 
 
 def record_api_envelope(**kwargs: Any) -> None:
     run_id = kwargs.pop("run_id")
+    if run_id not in store.runs:
+        return
     try:
-        control_plane = store.get_control_plane(store.runs[run_id].control_plane_id) if run_id in store.runs else default_control_plane()
+        control_plane = store.get_control_plane(store.runs[run_id].control_plane_id)
         TrajectoryRecorder(run_id, control_plane=control_plane).record_api_call(**kwargs)
     except Exception:
         pass
@@ -277,15 +259,96 @@ def append_high_level_event(run_id: str, event_type: str, payload: Dict[str, Any
 def runtime_model(selector: Optional[ModelSelector]) -> Optional[Dict[str, str]]:
     if selector is None:
         return None
-    return {"providerID": selector.provider, "modelID": selector.model}
+    return runtime_model_selector(selector)
 
 
 def not_found(name: str, item_id: str) -> HTTPException:
     return HTTPException(status_code=404, detail="%s not found: %s" % (name, item_id))
 
 
+def require_safe_identifier(value: str, name: str = "identifier") -> str:
+    try:
+        return validate_identifier(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="%s: %s" % (name, exc))
+
+
+def require_safe_runtime_id(runtime_id: str) -> str:
+    try:
+        return validate_runtime_id(runtime_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 def default_control_plane() -> ControlPlaneResource:
     return store.get_control_plane("default")
+
+
+def is_loopback_client(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def safe_run_id_or_none(value: str) -> Optional[str]:
+    return value if SAFE_RUN_ID_RE.match(value) else None
+
+
+def bearer_token(request: Request) -> Optional[str]:
+    authorization = request.headers.get("authorization") or ""
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        return token
+    return None
+
+
+def request_is_authorized(request: Request) -> bool:
+    if is_loopback_client(request):
+        return True
+    configured_token = get_settings().admin_token
+    if not configured_token:
+        return False
+    provided_token = request.headers.get("x-hyde-admin-token") or bearer_token(request)
+    return bool(provided_token and hmac.compare_digest(str(provided_token), str(configured_token)))
+
+
+def require_loopback_client(request: Request) -> None:
+    if not is_loopback_client(request):
+        raise HTTPException(status_code=403, detail="route is loopback-only")
+
+
+def require_internal_loopback(request: Request) -> None:
+    require_loopback_client(request)
+
+
+def status_value(value: Any) -> str:
+    return str(value.value if hasattr(value, "value") else value)
+
+
+def allowed_data_roots() -> List[str]:
+    return [get_settings().data_root]
+
+
+def validate_local_data_source(source: DataSourceSpec) -> None:
+    source_type = source.type.value if hasattr(source.type, "value") else str(source.type)
+    if source_type == "local":
+        try:
+            resolve_allowed_data_root(source.root, allowed_data_roots())
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+
+def validate_control_plane_data_sources(control_plane: ControlPlaneResource) -> None:
+    for source in control_plane.spec.data_sources:
+        validate_local_data_source(source)
+
+
+def force_configured_tenant(resource: Any) -> None:
+    metadata = getattr(resource, "metadata", None)
+    if metadata is not None and hasattr(metadata, "tenant_id"):
+        metadata.tenant_id = get_settings().tenant_id
 
 
 def persist_active_control_plane() -> None:
@@ -302,8 +365,55 @@ def persist_active_control_plane() -> None:
 def require_runtime_session_id(session_id: str) -> None:
     if session_id in store.sessions:
         return
-    if not session_id.startswith("ses_"):
-        raise not_found("session", session_id)
+    for run in store.runs.values():
+        if run.session_id == session_id:
+            return
+    raise not_found("session", session_id)
+
+
+def record_model_proxy_envelope(
+    *,
+    run_id: Optional[str],
+    request_payload: Any,
+    response_payload: Any = None,
+    error_payload: Any = None,
+    status_code: int,
+    started_at: str,
+    duration_ms: float,
+    upstream_request: Any = None,
+    upstream_response: Any = None,
+) -> None:
+    if not run_id:
+        return
+    run_id = safe_run_id_or_none(run_id)
+    if not run_id or run_id not in store.runs:
+        return
+    try:
+        control_plane = store.get_control_plane(store.runs[run_id].control_plane_id)
+        TrajectoryRecorder(run_id, control_plane=control_plane).record(
+            category="model-proxy",
+            source="hyde-model-proxy",
+            event_type="model_proxy.chat_completion",
+            method="POST",
+            route="/v1/model-proxy/openai/chat/completions",
+            source_endpoint="/v1/model-proxy/openai/chat/completions",
+            status_code=status_code,
+            request_payload=request_payload,
+            response_payload=response_payload,
+            error_payload=error_payload,
+            started_at=started_at,
+            duration_ms=duration_ms,
+            payload={
+                "provider": "hyde-bedrock-proxy",
+                "upstream_provider": "amazon-bedrock",
+                "upstream_request": upstream_request,
+                "upstream_response": upstream_response,
+            },
+            identifiers={"model": request_payload.get("model") if isinstance(request_payload, dict) else None},
+            redaction_state="raw-runtime-trajectory",
+        )
+    except Exception:
+        pass
 
 
 @app.get("/v1/health", response_model=HealthResponse)
@@ -328,6 +438,88 @@ def liveness() -> HealthResponse:
     return HealthResponse(healthy=True)
 
 
+@app.get("/v1/model-proxy/openai/models")
+def model_proxy_models(request: Request) -> Dict[str, Any]:
+    require_loopback_client(request)
+    return BedrockOpenAIProxy().models()
+
+
+def model_proxy_client_error() -> Dict[str, str]:
+    return {"error": "upstream model proxy request failed"}
+
+
+@app.post("/v1/model-proxy/openai/chat/completions")
+async def model_proxy_chat_completions(request: Request) -> Any:
+    require_loopback_client(request)
+    started = time.perf_counter()
+    started_at = datetime_iso()
+    payload = await request.json()
+    run_id = safe_run_id_or_none(str(request.headers.get("x-hyde-run-id") or extract_run_id(payload) or ""))
+    proxy = BedrockOpenAIProxy()
+    try:
+        if payload.get("stream"):
+            stream, upstream_request = proxy.chat_completion_stream(payload)
+            model = str(payload.get("model") or get_settings().bedrock_model_id).removeprefix("bedrock/")
+
+            def generate_model_stream() -> Any:
+                chunks: List[Any] = []
+                try:
+                    for chunk in stream:
+                        event, data = sse_from_litellm_chunk(chunk, model=model)
+                        chunks.append(data)
+                        yield event
+                    yield sse_done()
+                    record_model_proxy_envelope(
+                        run_id=run_id,
+                        request_payload=payload,
+                        response_payload={"stream": True, "chunks": chunks},
+                        status_code=200,
+                        started_at=started_at,
+                        duration_ms=(time.perf_counter() - started) * 1000,
+                        upstream_request=upstream_request,
+                        upstream_response={"litellm_chunks": chunks},
+                    )
+                except Exception:
+                    error_payload = model_proxy_client_error()
+                    record_model_proxy_envelope(
+                        run_id=run_id,
+                        request_payload=payload,
+                        error_payload=error_payload,
+                        status_code=502,
+                        started_at=started_at,
+                        duration_ms=(time.perf_counter() - started) * 1000,
+                        upstream_request=upstream_request,
+                    )
+                    yield "data: %s\n\n" % json.dumps(error_payload, separators=(",", ":"))
+                    yield sse_done()
+
+            return StreamingResponse(generate_model_stream(), media_type="text/event-stream")
+
+        response_payload, upstream_request, upstream_response = proxy.chat_completion(payload)
+        record_model_proxy_envelope(
+            run_id=run_id,
+            request_payload=payload,
+            response_payload=response_payload,
+            status_code=200,
+            started_at=started_at,
+            duration_ms=(time.perf_counter() - started) * 1000,
+            upstream_request=upstream_request,
+            upstream_response=upstream_response,
+        )
+        return JSONResponse(response_payload)
+    except Exception:
+        error_payload = model_proxy_client_error()
+        record_model_proxy_envelope(
+            run_id=run_id,
+            request_payload=payload,
+            error_payload=error_payload,
+            status_code=502,
+            started_at=started_at,
+            duration_ms=(time.perf_counter() - started) * 1000,
+        )
+        raise HTTPException(status_code=502, detail=error_payload)
+
+
 @app.get("/v1/status")
 def status() -> Dict[str, Any]:
     return {
@@ -345,12 +537,16 @@ def list_control_planes() -> List[ControlPlaneResource]:
 
 @app.post("/v1/control-planes")
 def create_control_plane(resource: ControlPlaneResource) -> ControlPlaneResource:
+    require_safe_identifier(resource.metadata.id, "control_plane_id")
+    force_configured_tenant(resource)
+    validate_control_plane_data_sources(resource)
     store.control_planes[resource.metadata.id] = resource
     return resource
 
 
 @app.get("/v1/control-planes/{control_plane_id}")
 def get_control_plane(control_plane_id: str) -> ControlPlaneResource:
+    require_safe_identifier(control_plane_id, "control_plane_id")
     try:
         return store.get_control_plane(control_plane_id)
     except KeyError:
@@ -359,21 +555,35 @@ def get_control_plane(control_plane_id: str) -> ControlPlaneResource:
 
 @app.put("/v1/control-planes/{control_plane_id}")
 def put_control_plane(control_plane_id: str, resource: ControlPlaneResource) -> ControlPlaneResource:
+    require_safe_identifier(control_plane_id, "control_plane_id")
     resource.metadata.id = control_plane_id
+    force_configured_tenant(resource)
+    validate_control_plane_data_sources(resource)
     return store.put_control_plane(resource)
 
 
 @app.patch("/v1/control-planes/{control_plane_id}")
 def patch_control_plane(control_plane_id: str, patch: Dict[str, Any]) -> ControlPlaneResource:
+    require_safe_identifier(control_plane_id, "control_plane_id")
+    if control_plane_id == "default":
+        raise HTTPException(status_code=400, detail="default control plane is immutable")
     current = get_control_plane(control_plane_id)
     payload = current.model_dump(mode="json")
-    payload.update(patch)
+    patch_payload = dict(patch)
+    metadata_patch = patch_payload.pop("metadata", None)
+    if isinstance(metadata_patch, dict):
+        payload["metadata"].update(metadata_patch)
+    payload.update(patch_payload)
     updated = ControlPlaneResource.model_validate(payload)
+    updated.metadata.id = control_plane_id
+    force_configured_tenant(updated)
+    validate_control_plane_data_sources(updated)
     return store.put_control_plane(updated)
 
 
 @app.delete("/v1/control-planes/{control_plane_id}")
 def delete_control_plane(control_plane_id: str) -> Dict[str, bool]:
+    require_safe_identifier(control_plane_id, "control_plane_id")
     if control_plane_id == "default":
         raise HTTPException(status_code=400, detail="default control plane cannot be deleted")
     store.control_planes.pop(control_plane_id, None)
@@ -393,15 +603,11 @@ def render_runtime(control_plane_id: str) -> Dict[str, Any]:
 
 @app.post("/v1/control-planes/{control_plane_id}:activate")
 def activate_control_plane(control_plane_id: str) -> Dict[str, Any]:
+    require_safe_identifier(control_plane_id, "control_plane_id")
     control_plane = get_control_plane(control_plane_id)
     S3Store().put_json(S3Store().key("control-planes", control_plane.metadata.id, "active.json"), control_plane)
     instance = RuntimeManager().start(control_plane)
     return {"activated": True, "runtime": instance}
-
-
-@app.post("/v1/control-planes/{control_plane_id}:rollback")
-def rollback_control_plane(control_plane_id: str) -> Dict[str, Any]:
-    return {"rolled_back": False, "control_plane_id": control_plane_id, "reason": "No prior active revision loaded in memory."}
 
 
 @app.get("/v1/agents")
@@ -415,6 +621,8 @@ def list_agents(mode: Optional[str] = None) -> List[Dict[str, Any]]:
 
 @app.post("/v1/agents")
 def create_agent(resource: AgentResource) -> AgentResource:
+    require_safe_identifier(resource.metadata.id, "agent_id")
+    force_configured_tenant(resource)
     store.agents[resource.metadata.id] = resource
     control_plane = default_control_plane()
     if resource.spec.mode.value == "primary":
@@ -428,6 +636,7 @@ def create_agent(resource: AgentResource) -> AgentResource:
 
 @app.get("/v1/agents/{agent_id}")
 def get_agent(agent_id: str) -> Dict[str, Any]:
+    require_safe_identifier(agent_id, "agent_id")
     if agent_id in store.agents:
         return store.agents[agent_id].model_dump(mode="json")
     for agent in [store.get_control_plane("default").spec.orchestrator] + store.get_control_plane("default").spec.subagents:
@@ -438,7 +647,9 @@ def get_agent(agent_id: str) -> Dict[str, Any]:
 
 @app.put("/v1/agents/{agent_id}")
 def put_agent(agent_id: str, resource: AgentResource) -> AgentResource:
+    require_safe_identifier(agent_id, "agent_id")
     resource.metadata.id = agent_id
+    force_configured_tenant(resource)
     store.agents[agent_id] = resource
     create_agent(resource)
     return resource
@@ -446,6 +657,7 @@ def put_agent(agent_id: str, resource: AgentResource) -> AgentResource:
 
 @app.delete("/v1/agents/{agent_id}")
 def delete_agent(agent_id: str) -> Dict[str, bool]:
+    require_safe_identifier(agent_id, "agent_id")
     store.agents.pop(agent_id, None)
     control_plane = default_control_plane()
     control_plane.spec.subagents = [agent for agent in control_plane.spec.subagents if agent.name != agent_id]
@@ -472,6 +684,8 @@ def list_skills() -> List[Dict[str, Any]]:
 
 @app.post("/v1/skills")
 def create_skill(resource: SkillResource) -> SkillResource:
+    require_safe_identifier(resource.metadata.id, "skill_id")
+    force_configured_tenant(resource)
     store.skills[resource.metadata.id] = resource
     control_plane = default_control_plane()
     control_plane.spec.skills = [skill for skill in control_plane.spec.skills if skill.name != resource.spec.name]
@@ -482,6 +696,7 @@ def create_skill(resource: SkillResource) -> SkillResource:
 
 @app.get("/v1/skills/{skill_id}")
 def get_skill(skill_id: str) -> Dict[str, Any]:
+    require_safe_identifier(skill_id, "skill_id")
     if skill_id in store.skills:
         return store.skills[skill_id].model_dump(mode="json")
     for skill in store.get_control_plane("default").spec.skills:
@@ -492,7 +707,9 @@ def get_skill(skill_id: str) -> Dict[str, Any]:
 
 @app.put("/v1/skills/{skill_id}")
 def put_skill(skill_id: str, resource: SkillResource) -> SkillResource:
+    require_safe_identifier(skill_id, "skill_id")
     resource.metadata.id = skill_id
+    force_configured_tenant(resource)
     store.skills[skill_id] = resource
     create_skill(resource)
     return resource
@@ -500,6 +717,7 @@ def put_skill(skill_id: str, resource: SkillResource) -> SkillResource:
 
 @app.delete("/v1/skills/{skill_id}")
 def delete_skill(skill_id: str) -> Dict[str, bool]:
+    require_safe_identifier(skill_id, "skill_id")
     store.skills.pop(skill_id, None)
     control_plane = default_control_plane()
     control_plane.spec.skills = [skill for skill in control_plane.spec.skills if skill.name != skill_id]
@@ -516,6 +734,9 @@ def list_data_sources() -> List[Dict[str, Any]]:
 
 @app.post("/v1/data-sources")
 def create_data_source(resource: DataSourceResource) -> DataSourceResource:
+    require_safe_identifier(resource.metadata.id, "source_id")
+    force_configured_tenant(resource)
+    validate_local_data_source(resource.spec)
     store.data_sources[resource.metadata.id] = resource
     control_plane = default_control_plane()
     control_plane.spec.data_sources = [source for source in control_plane.spec.data_sources if source.name != resource.spec.name]
@@ -526,6 +747,7 @@ def create_data_source(resource: DataSourceResource) -> DataSourceResource:
 
 @app.get("/v1/data-sources/{source_id}")
 def get_data_source(source_id: str) -> Dict[str, Any]:
+    require_safe_identifier(source_id, "source_id")
     if source_id in store.data_sources:
         return store.data_sources[source_id].model_dump(mode="json")
     for source in store.get_control_plane("default").spec.data_sources:
@@ -536,15 +758,18 @@ def get_data_source(source_id: str) -> Dict[str, Any]:
 
 @app.patch("/v1/data-sources/{source_id}")
 def patch_data_source(source_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
+    require_safe_identifier(source_id, "source_id")
     control_plane = store.get_control_plane("default")
     for idx, source in enumerate(control_plane.spec.data_sources):
         if source.name == source_id:
             payload = source.model_dump(mode="json")
             payload.update(patch.get("spec", patch))
             try:
-                control_plane.spec.data_sources[idx] = type(source).model_validate(payload)
+                updated = type(source).model_validate(payload)
             except ValidationError as exc:
                 raise HTTPException(status_code=422, detail=exc.errors())
+            validate_local_data_source(updated)
+            control_plane.spec.data_sources[idx] = updated
             persist_active_control_plane()
             return control_plane.spec.data_sources[idx].model_dump(mode="json")
     raise not_found("data source", source_id)
@@ -552,8 +777,11 @@ def patch_data_source(source_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.put("/v1/data-sources/{source_id}")
 def put_data_source(source_id: str, resource: DataSourceResource) -> DataSourceResource:
+    require_safe_identifier(source_id, "source_id")
     resource.metadata.id = source_id
+    force_configured_tenant(resource)
     resource.spec.name = resource.spec.name or source_id
+    validate_local_data_source(resource.spec)
     store.data_sources[source_id] = resource
     control_plane = default_control_plane()
     control_plane.spec.data_sources = [source for source in control_plane.spec.data_sources if source.name != source_id and source.name != resource.spec.name]
@@ -564,6 +792,7 @@ def put_data_source(source_id: str, resource: DataSourceResource) -> DataSourceR
 
 @app.delete("/v1/data-sources/{source_id}")
 def delete_data_source(source_id: str) -> Dict[str, bool]:
+    require_safe_identifier(source_id, "source_id")
     store.data_sources.pop(source_id, None)
     control_plane = default_control_plane()
     control_plane.spec.data_sources = [source for source in control_plane.spec.data_sources if source.name != source_id]
@@ -573,8 +802,9 @@ def delete_data_source(source_id: str) -> Dict[str, bool]:
 
 @app.post("/v1/data-sources/{source_id}:scan")
 def scan_data_source(source_id: str, limit: Optional[int] = None) -> Dict[str, Any]:
+    require_safe_identifier(source_id, "source_id")
     source = get_data_source(source_id)
-    manifest = scan_data_root(source.get("root") or source.get("spec", {}).get("root"), limit)
+    manifest = scan_data_root(source.get("root") or source.get("spec", {}).get("root"), limit, allowed_roots=allowed_data_roots())
     return manifest.model_dump(mode="json")
 
 
@@ -583,18 +813,15 @@ def list_runtimes() -> List[Any]:
     return list(store.runtimes.values())
 
 
-@app.post("/v1/runtimes")
-def create_runtime(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return payload
-
-
 @app.post("/v1/runtimes/{runtime_id}:start")
 def start_runtime(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     return RuntimeManager().start(store.get_control_plane("default"), runtime_id)
 
 
 @app.post("/v1/runtimes/{runtime_id}:stop")
 def stop_runtime(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     try:
         return RuntimeManager().stop(runtime_id)
     except KeyError:
@@ -603,11 +830,13 @@ def stop_runtime(runtime_id: str) -> Any:
 
 @app.post("/v1/runtimes/{runtime_id}:restart")
 def restart_runtime(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     return RuntimeManager().restart(store.get_control_plane("default"), runtime_id)
 
 
 @app.get("/v1/runtimes/{runtime_id}/health")
 def runtime_health(runtime_id: str) -> Dict[str, Any]:
+    runtime_id = require_safe_runtime_id(runtime_id)
     if RuntimeManager().get_instance(runtime_id) is None:
         raise not_found("runtime", runtime_id)
     return RuntimeManager().health(runtime_id)
@@ -615,6 +844,7 @@ def runtime_health(runtime_id: str) -> Dict[str, Any]:
 
 @app.get("/v1/runtimes/{runtime_id}/config")
 def runtime_config(runtime_id: str) -> Dict[str, Any]:
+    runtime_id = require_safe_runtime_id(runtime_id)
     instance = RuntimeManager().get_instance(runtime_id)
     if instance is None:
         raise not_found("runtime", runtime_id)
@@ -623,27 +853,32 @@ def runtime_config(runtime_id: str) -> Dict[str, Any]:
 
 @app.get("/v1/runtimes/{runtime_id}/agents")
 async def runtime_agents(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     return await runtime_client(runtime_id).request("GET", "/agent")
 
 
 @app.get("/v1/runtimes/{runtime_id}/tools")
 async def runtime_tools(runtime_id: str, provider: str = "amazon-bedrock", model: str = Query(default="")) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     model = model or get_settings().bedrock_model_id
     return await runtime_client(runtime_id).request("GET", "/experimental/tool", params={"provider": provider, "model": model})
 
 
 @app.get("/v1/runtimes/{runtime_id}/mcp")
 async def runtime_mcp(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     return await runtime_client(runtime_id).request("GET", "/mcp")
 
 
 @app.get("/v1/runtimes/{runtime_id}/resources")
 async def runtime_resources(runtime_id: str) -> Any:
+    runtime_id = require_safe_runtime_id(runtime_id)
     return await runtime_client(runtime_id).request("GET", "/experimental/resource")
 
 
 @app.get("/v1/runtimes/{runtime_id}/events")
 async def runtime_events(runtime_id: str) -> StreamingResponse:
+    runtime_id = require_safe_runtime_id(runtime_id)
     async def stream() -> Any:
         async for event in runtime_client(runtime_id).event_stream():
             yield "event: runtime\ndata: %s\n\n" % json.dumps(event)
@@ -760,29 +995,6 @@ async def session_command(session_id: str, request: CommandRequest) -> Any:
         raise
 
 
-@app.post("/v1/sessions/{session_id}:shell")
-async def session_shell(session_id: str, request: ShellRequest) -> Any:
-    require_runtime_session_id(session_id)
-    body: Dict[str, Any] = {
-        "agent": request.agent or default_control_plane().spec.orchestrator.name,
-        "command": request.command,
-    }
-    model = runtime_model(request.model)
-    if model:
-        body["model"] = model
-    last_error: Optional[RuntimeRequestError] = None
-    for _ in range(5):
-        try:
-            return await runtime_client().request("POST", "/session/%s/shell" % session_id, json=body)
-        except RuntimeRequestError as exc:
-            last_error = exc
-            if exc.status_code != 400:
-                raise
-            await asyncio.sleep(1)
-    if last_error is not None:
-        raise last_error
-
-
 @app.post("/v1/sessions/{session_id}:abort")
 async def session_abort(session_id: str) -> Any:
     require_runtime_session_id(session_id)
@@ -856,7 +1068,10 @@ def create_run(request: RunCreateRequest, background_tasks: BackgroundTasks, res
         store.get_control_plane(request.control_plane_id)
     except KeyError:
         raise not_found("control plane", request.control_plane_id)
-    run = submit_run(request)
+    try:
+        run = submit_run(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     response.headers["Location"] = "/v1/runs/%s" % run.id
     return {
         "runId": run.id,
@@ -876,6 +1091,8 @@ def get_run(run_id: str) -> Any:
 @app.post("/v1/runs/{run_id}:cancel")
 def cancel_run(run_id: str) -> Any:
     run = get_run(run_id)
+    if status_value(run.status) in TERMINAL_RUN_STATUSES:
+        return run
     run.status = "cancelled"
     return run
 
@@ -883,6 +1100,8 @@ def cancel_run(run_id: str) -> Any:
 @app.post("/v1/runs/{run_id}:pause")
 def pause_run(run_id: str) -> Any:
     run = get_run(run_id)
+    if status_value(run.status) not in {"queued", "planning", "running", "waiting_for_approval"}:
+        raise HTTPException(status_code=409, detail="run cannot be paused from status %s" % status_value(run.status))
     run.status = "paused"
     return run
 
@@ -890,14 +1109,21 @@ def pause_run(run_id: str) -> Any:
 @app.post("/v1/runs/{run_id}:resume")
 def resume_run(run_id: str) -> Any:
     run = get_run(run_id)
+    if status_value(run.status) != "paused":
+        raise HTTPException(status_code=409, detail="run cannot be resumed from status %s" % status_value(run.status))
     run.status = "running"
     return run
 
 
 @app.post("/v1/runs/{run_id}:retry")
 def retry_run(run_id: str) -> Dict[str, Any]:
-    get_run(run_id)
-    return {"retryOf": run_id, "run": submit_run(RunCreateRequest()).model_dump(mode="json")}
+    original = get_run(run_id)
+    raw_request = original.progress.get("request") if isinstance(original.progress, dict) else None
+    if isinstance(raw_request, dict):
+        request = RunCreateRequest.model_validate(raw_request)
+    else:
+        request = RunCreateRequest(control_plane_id=original.control_plane_id, session_id=original.session_id)
+    return {"retryOf": run_id, "run": submit_run(request).model_dump(mode="json")}
 
 
 @app.get("/v1/runs/{run_id}/events")
@@ -1051,9 +1277,17 @@ def require_tool_run(payload: Dict[str, Any]) -> str:
     run_id = str(payload.get("run_id") or payload.get("runId") or "")
     if not run_id:
         raise HTTPException(status_code=422, detail="run_id is required")
+    if not SAFE_RUN_ID_RE.match(run_id):
+        raise HTTPException(status_code=422, detail="invalid run_id")
     if run_id not in store.runs:
         raise not_found("run", run_id)
     return run_id
+
+
+def require_run_mutable(run_id: str) -> None:
+    run = store.runs[run_id]
+    if status_value(run.status) in TERMINAL_RUN_STATUSES:
+        raise HTTPException(status_code=409, detail="run is terminal: %s" % status_value(run.status))
 
 
 def validate_patch_payload(payload: Dict[str, Any], run_id: str) -> GraphPatch:
@@ -1066,9 +1300,28 @@ def validate_patch_payload(payload: Dict[str, Any], run_id: str) -> GraphPatch:
     raw_patch.setdefault("proposed_tags", [])
     raw_patch.setdefault("source_refs", [])
     try:
-        return GraphPatch.model_validate(raw_patch)
+        patch = GraphPatch.model_validate(raw_patch)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors())
+    if patch.run_id != run_id:
+        raise HTTPException(status_code=409, detail="patch run_id does not match tool run_id")
+    return patch
+
+
+def patch_content_hash(patch: GraphPatch) -> str:
+    payload = patch.model_dump(mode="json")
+    payload.pop("id", None)
+    payload.pop("created_at", None)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def request_dry_run(run_id: str) -> bool:
+    run = store.runs[run_id]
+    raw_request = run.progress.get("request") if isinstance(run.progress, dict) else None
+    if isinstance(raw_request, dict) and "dry_run" in raw_request:
+        return bool(raw_request["dry_run"])
+    return bool(run.result.get("dry_run"))
 
 
 def record_tool_start(run_id: str, tool_name: str, payload: Dict[str, Any]) -> str:
@@ -1111,8 +1364,10 @@ def record_tool_finish(
 
 
 @app.post("/v1/internal/tools/source-manifest:create")
-def internal_source_manifest(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_source_manifest(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "source-manifest:create", payload)
     try:
@@ -1120,17 +1375,19 @@ def internal_source_manifest(payload: Dict[str, Any]) -> Dict[str, Any]:
         control_plane = store.get_control_plane(run.control_plane_id)
         source_id = payload.get("data_source_id") or payload.get("source_id")
         data_source_ids = [str(source_id)] if source_id else payload.get("data_source_ids")
-        sources = active_data_sources(control_plane, data_source_ids)
-        data_root = payload.get("data_root")
-        if not data_root:
-            for source in sources:
-                source_type = source.type.value if hasattr(source.type, "value") else str(source.type)
-                if source_type == "local":
-                    data_root = source.root
-                    break
+        try:
+            sources = active_data_sources(control_plane, data_source_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        data_root = None
+        for source in sources:
+            source_type = source.type.value if hasattr(source.type, "value") else str(source.type)
+            if source_type == "local":
+                data_root = source.root
+                break
         if not data_root:
             raise HTTPException(status_code=422, detail="no local data source root available")
-        manifest = scan_data_root(str(data_root), payload.get("limit"))
+        manifest = scan_data_root(str(data_root), payload.get("limit"), allowed_roots=allowed_data_roots())
         uri = S3Store().put_json(S3Store().run_key(run_id, "manifest.json"), manifest)
         output = {"run_id": run_id, "manifest": manifest.model_dump(mode="json"), "s3_uri": uri}
         append_high_level_event(run_id, "source_manifest.created", {"files": len(manifest.files), "s3_uri": uri}, "hyde-internal-tool")
@@ -1147,12 +1404,20 @@ def internal_source_manifest(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/graph-patches:propose")
-def internal_propose_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_propose_patch(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "graph-patches:propose", payload)
     try:
         patch = validate_patch_payload(payload, run_id)
+        if patch.id in store.patches:
+            raise HTTPException(status_code=409, detail="patch already exists: %s" % patch.id)
+        new_hash = patch_content_hash(patch)
+        for existing in store.patches.values():
+            if existing.run_id == run_id and patch_content_hash(existing.patch) == new_hash:
+                raise HTTPException(status_code=409, detail="identical patch content already proposed for this run")
         resource = PatchResource(id=patch.id, run_id=run_id, status="proposed", patch=patch)
         store.patches[patch.id] = resource
         output = {"run_id": run_id, "patch_id": patch.id, "nodes": len(patch.nodes), "edges": len(patch.edges), "status": "proposed"}
@@ -1166,7 +1431,8 @@ def internal_propose_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/graph-patches:list")
-def internal_list_patches(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_list_patches(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "graph-patches:list", payload)
@@ -1187,13 +1453,18 @@ def internal_list_patches(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/governance:evaluate")
-def internal_governance_evaluate(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_governance_evaluate(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "governance:evaluate", payload)
     try:
         patch_id = payload.get("patch_id")
-        patch = store.patches[str(patch_id)].patch if patch_id and str(patch_id) in store.patches else validate_patch_payload(payload, run_id)
+        existing = store.patches.get(str(patch_id)) if patch_id else None
+        if existing and existing.run_id != run_id:
+            raise HTTPException(status_code=409, detail="patch belongs to a different run")
+        patch = existing.patch if existing else validate_patch_payload(payload, run_id)
         decision = GovernanceGate().evaluate(patch, use_llm=False)
         sanitized = decision.sanitized_patch or patch
         decision_id = str(uuid4())
@@ -1230,13 +1501,19 @@ def internal_governance_evaluate(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/graph-patches:commit")
-def internal_commit_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_commit_patch(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "graph-patches:commit", payload)
     try:
         patch_id = payload.get("patch_id")
         existing = store.patches.get(str(patch_id)) if patch_id else None
+        if existing and existing.run_id != run_id:
+            raise HTTPException(status_code=409, detail="patch belongs to a different run")
+        if existing and existing.status in {"committed", "dry-run"}:
+            raise HTTPException(status_code=409, detail="patch already committed: %s" % existing.id)
         patch = existing.patch if existing else validate_patch_payload(payload, run_id)
         decision: GovernanceDecision
         if existing and existing.governance:
@@ -1249,10 +1526,10 @@ def internal_commit_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
         proposed_uri = S3Store().write_proposed_patch(run_id, sanitized.id, sanitized)
         sanitized_uri = S3Store().write_sanitized_patch(run_id, sanitized.id, sanitized)
         counts = {"nodes": 0, "edges": 0, "policies": 0}
-        dry_run = bool(payload.get("dry_run") or payload.get("dryRun") or store.runs[run_id].result.get("dry_run"))
+        dry_run = request_dry_run(run_id)
         if action in {"allow", "redact"} and not dry_run:
             counts = ContextGraphDb().merge_patch(sanitized, action, decision.model_dump(mode="json", exclude={"sanitized_patch"}))
-        status = "dry-run" if dry_run else action
+        status = "dry-run" if dry_run else "committed"
         store.patches[sanitized.id] = PatchResource(id=sanitized.id, run_id=run_id, status=status, patch=sanitized, governance=decision)
         output = {
             "run_id": run_id,
@@ -1294,20 +1571,23 @@ def internal_commit_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/artifacts:write")
-def internal_artifact_write(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_artifact_write(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "artifacts:write", payload)
     try:
         name = str(payload.get("name") or payload.get("artifact_id") or uuid4())
         safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name)[:180]
+        artifact_id = "%s-%s" % (safe_name, uuid4().hex)
         content_type = str(payload.get("content_type") or "application/json")
         artifact_payload = payload.get("payload")
         if content_type == "application/json":
-            uri = S3Store().put_json(S3Store().run_key(run_id, "artifacts", "%s.json" % safe_name), artifact_payload)
+            uri = S3Store().put_json(S3Store().run_key(run_id, "artifacts", "%s.json" % artifact_id), artifact_payload)
         else:
-            uri = S3Store().put_text(S3Store().run_key(run_id, "artifacts", safe_name), str(artifact_payload), content_type)
-        output = {"run_id": run_id, "name": safe_name, "s3_uri": uri, "content_type": content_type}
+            uri = S3Store().put_text(S3Store().run_key(run_id, "artifacts", artifact_id), str(artifact_payload), content_type)
+        output = {"run_id": run_id, "artifact_id": artifact_id, "name": safe_name, "s3_uri": uri, "content_type": content_type}
         tool_recorder(run_id).record(
             category="artifacts",
             source="s3-write",
@@ -1315,7 +1595,7 @@ def internal_artifact_write(payload: Dict[str, Any]) -> Dict[str, Any]:
             payload=output,
             request_payload=payload,
             response_payload=output,
-            identifiers={"tool_call_id": call_id, "artifact_id": safe_name},
+            identifiers={"tool_call_id": call_id, "artifact_id": artifact_id},
         )
         append_high_level_event(run_id, "artifact.written", output, "hyde-internal-tool")
         record_tool_finish(run_id, "artifacts:write", call_id, output, started=started)
@@ -1327,8 +1607,10 @@ def internal_artifact_write(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.post("/v1/internal/tools/graph:export")
-def internal_graph_export(payload: Dict[str, Any]) -> Dict[str, Any]:
+def internal_graph_export(payload: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    require_internal_loopback(request)
     run_id = require_tool_run(payload)
+    require_run_mutable(run_id)
     started = time.perf_counter()
     call_id = record_tool_start(run_id, "graph:export", payload)
     try:
@@ -1351,26 +1633,9 @@ def internal_graph_export(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=error)
 
 
-@app.get("/v1/runs/{run_id}/diff")
-def run_diff(run_id: str) -> Dict[str, Any]:
-    get_run(run_id)
-    return {"run_id": run_id, "diff": []}
-
-
-@app.get("/v1/runs/{run_id}/todos")
-def run_todos(run_id: str) -> List[Any]:
-    get_run(run_id)
-    return []
-
-
 @app.get("/v1/patches")
 def list_patches() -> List[Any]:
     return list(store.patches.values())
-
-
-@app.post("/v1/patches")
-def create_patch(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return payload
 
 
 @app.get("/v1/patches/{patch_id}")
@@ -1378,15 +1643,6 @@ def get_patch(patch_id: str) -> Any:
     if patch_id not in store.patches:
         raise not_found("patch", patch_id)
     return store.patches[patch_id]
-
-
-@app.post("/v1/patches/{patch_id}:validate")
-@app.post("/v1/patches/{patch_id}:approve")
-@app.post("/v1/patches/{patch_id}:reject")
-@app.post("/v1/patches/{patch_id}:apply")
-def patch_action(patch_id: str) -> Dict[str, Any]:
-    get_patch(patch_id)
-    return {"patch_id": patch_id, "ok": True}
 
 
 @app.get("/v1/governance/policies")
@@ -1435,19 +1691,6 @@ def test_policy(policy_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"policy_id": policy_id, "decision": decision.model_dump(mode="json")}
 
 
-@app.get("/v1/review-items")
-def list_review_items() -> List[Any]:
-    return []
-
-
-@app.post("/v1/review-items/{item_id}:claim")
-@app.post("/v1/review-items/{item_id}:approve")
-@app.post("/v1/review-items/{item_id}:reject")
-@app.post("/v1/review-items/{item_id}:escalate")
-def review_action(item_id: str) -> Dict[str, Any]:
-    return {"review_item_id": item_id, "ok": True}
-
-
 @app.get("/v1/approvals")
 def approvals() -> List[Any]:
     return list(store.approvals.values())
@@ -1455,13 +1698,14 @@ def approvals() -> List[Any]:
 
 @app.post("/v1/approvals/{approval_id}:reply")
 def approval_reply(approval_id: str, request: ReplyRequest) -> Dict[str, Any]:
+    if approval_id not in store.approvals:
+        raise not_found("approval", approval_id)
     runtime_response = "once" if request.response == "approve" else request.response
     try:
         # Best-effort bridge to the runtime's current permission reply endpoint.
         asyncio.run(runtime_client().request("POST", "/permission/%s/reply" % approval_id, json={"response": runtime_response}))
-    except Exception:
-        if approval_id not in store.approvals:
-            raise not_found("approval", approval_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"runtime": "approval reply rejected", "error": "%s: %s" % (type(exc).__name__, exc)})
     store.approvals[approval_id] = request.model_dump(mode="json")
     return {"approval_id": approval_id, "reply": request}
 
@@ -1473,22 +1717,24 @@ def questions() -> List[Any]:
 
 @app.post("/v1/questions/{question_id}:reply")
 def question_reply(question_id: str, request: ReplyRequest) -> Dict[str, Any]:
+    if question_id not in store.questions:
+        raise not_found("question", question_id)
     try:
         asyncio.run(runtime_client().request("POST", "/question/%s/reply" % question_id, json={"response": request.response}))
-    except Exception:
-        if question_id not in store.questions:
-            raise not_found("question", question_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"runtime": "question reply rejected", "error": "%s: %s" % (type(exc).__name__, exc)})
     store.questions[question_id] = request.model_dump(mode="json")
     return {"question_id": question_id, "reply": request}
 
 
 @app.post("/v1/questions/{question_id}:reject")
 def question_reject(question_id: str) -> Dict[str, Any]:
+    if question_id not in store.questions:
+        raise not_found("question", question_id)
     try:
         asyncio.run(runtime_client().request("POST", "/question/%s/reject" % question_id))
-    except Exception:
-        if question_id not in store.questions:
-            raise not_found("question", question_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"runtime": "question reject rejected", "error": "%s: %s" % (type(exc).__name__, exc)})
     store.questions[question_id] = {"response": "reject"}
     return {"question_id": question_id, "rejected": True}
 
@@ -1600,64 +1846,40 @@ async def resources() -> Any:
 
 @app.get("/v1/graphs/{tenant_id}:export")
 def export_graph(tenant_id: str) -> Any:
+    if tenant_id != get_settings().tenant_id:
+        raise HTTPException(status_code=403, detail="tenant mismatch")
     return export_graph_to_s3()
 
 
-@app.post("/v1/graphs:import")
-def import_graph(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return {"imported": False, "payload": payload}
-
-
-@app.post("/v1/graphs:diff")
-def diff_graph(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return {"diff": [], "payload": payload}
-
-
 @app.put("/v1/admin/credentials/{provider_id}")
-async def set_credential(provider_id: str, payload: Dict[str, Any]) -> Any:
+async def set_credential(provider_id: str, payload: Dict[str, Any], request: Request) -> Any:
+    require_internal_loopback(request)
+    if provider_id not in ALLOWED_CREDENTIAL_PROVIDERS:
+        raise HTTPException(status_code=403, detail="provider is not allowed for credential updates")
     return await runtime_client().request("PUT", "/auth/%s" % provider_id, json=payload)
 
 
 @app.delete("/v1/admin/credentials/{provider_id}")
-async def delete_credential(provider_id: str) -> Any:
+async def delete_credential(provider_id: str, request: Request) -> Any:
+    require_internal_loopback(request)
+    if provider_id not in ALLOWED_CREDENTIAL_PROVIDERS:
+        raise HTTPException(status_code=403, detail="provider is not allowed for credential updates")
     return await runtime_client().request("DELETE", "/auth/%s" % provider_id)
 
 
 @app.patch("/v1/admin/runtime-config")
-async def update_runtime_config(payload: Dict[str, Any]) -> Any:
+async def update_runtime_config(payload: Dict[str, Any], request: Request) -> Any:
+    require_internal_loopback(request)
     return await runtime_client().request("PATCH", "/config", json=payload)
 
 
 @app.post("/v1/admin/runtimes/{runtime_id}:dispose")
-async def dispose_runtime(runtime_id: str) -> Any:
+async def dispose_runtime(runtime_id: str, request: Request) -> Any:
+    require_internal_loopback(request)
     return await runtime_client(runtime_id).request("POST", "/instance/dispose")
 
 
 @app.post("/v1/admin/runtimes:dispose-all")
-async def dispose_all_runtimes() -> Any:
+async def dispose_all_runtimes(request: Request) -> Any:
+    require_internal_loopback(request)
     return await runtime_client().request("POST", "/global/dispose")
-
-
-@app.get("/v1/admin/terminals")
-@app.post("/v1/admin/terminals")
-def terminals() -> Dict[str, Any]:
-    return {"enabled": False, "reason": "PTY proxy is reserved for follow-up hardening."}
-
-
-@app.get("/v1/admin/terminals/{terminal_id}")
-@app.put("/v1/admin/terminals/{terminal_id}")
-@app.delete("/v1/admin/terminals/{terminal_id}")
-def terminal_resource(terminal_id: str) -> Dict[str, Any]:
-    return {"terminal_id": terminal_id, "enabled": False, "reason": "PTY proxy is reserved for follow-up hardening."}
-
-
-@app.post("/v1/admin/terminals/{terminal_id}:connect-token")
-def terminal_connect_token(terminal_id: str) -> Dict[str, Any]:
-    return {"terminal_id": terminal_id, "enabled": False, "connect_token": None}
-
-
-@app.websocket("/v1/admin/terminals/{terminal_id}/connect")
-async def terminal_ws(websocket: WebSocket, terminal_id: str) -> None:
-    await websocket.accept()
-    await websocket.send_json({"terminal_id": terminal_id, "enabled": False})
-    await websocket.close()

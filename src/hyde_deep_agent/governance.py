@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import unicodedata
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -38,14 +39,37 @@ def luhn_valid(candidate: str) -> bool:
     return checksum % 10 == 0
 
 
+def looks_like_timestamp(candidate: str) -> bool:
+    digits = re.sub(r"\D", "", candidate)
+    if len(digits) not in {8, 12, 14}:
+        return False
+    try:
+        year = int(digits[:4])
+        month = int(digits[4:6])
+        day = int(digits[6:8])
+    except ValueError:
+        return False
+    return 1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31
+
+
 def strictest(current: str, proposed: str) -> str:
     return proposed if ACTION_ORDER[proposed] > ACTION_ORDER[current] else current
+
+
+def detection_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in normalized if unicodedata.category(ch) not in {"Cc", "Cf"})
+
+
+def compact_detection_text(text: str) -> str:
+    return re.sub(r"(?:\s|\\[nrt]|\\u00a0)+", "", detection_text(text)).upper()
 
 
 def text_hits(text: str) -> Tuple[str, List[str], List[Dict[str, Any]]]:
     action = "allow"
     tags: List[str] = []
     redactions: List[Dict[str, Any]] = []
+    normalized = detection_text(text)
     checks = [
         ("PII", "redact", EMAIL_RE),
         ("PII", "redact", PHONE_RE),
@@ -57,20 +81,26 @@ def text_hits(text: str) -> Tuple[str, List[str], List[Dict[str, Any]]]:
         ("LEGAL", "allow", LEGAL_RE),
         ("PROMPT_INJECTION", "escalate", PROMPT_INJECTION_RE),
     ]
-    for tag, proposed_action, pattern in checks:
-        for match in pattern.finditer(text):
-            action = strictest(action, proposed_action)
-            if tag not in tags:
-                tags.append(tag)
-            redactions.append(
-                {
-                    "tag": tag,
-                    "start": match.start(),
-                    "end": match.end(),
-                    "value": "[REDACTED_%s]" % tag,
-                }
-            )
-    for match in PAN_RE.finditer(text):
+    candidates = [(text, False)]
+    if normalized != text:
+        candidates.append((normalized, True))
+    for candidate, whole_string_redaction in candidates:
+        for tag, proposed_action, pattern in checks:
+            for match in pattern.finditer(candidate):
+                action = strictest(action, proposed_action)
+                if tag not in tags:
+                    tags.append(tag)
+                redactions.append(
+                    {
+                        "tag": tag,
+                        "start": 0 if whole_string_redaction else match.start(),
+                        "end": len(text) if whole_string_redaction else match.end(),
+                        "value": "[REDACTED_%s]" % tag,
+                    }
+                )
+    for match in PAN_RE.finditer(normalized):
+        if looks_like_timestamp(match.group(0)):
+            continue
         if luhn_valid(match.group(0)):
             action = strictest(action, "block")
             if "PCI" not in tags:
@@ -78,11 +108,20 @@ def text_hits(text: str) -> Tuple[str, List[str], List[Dict[str, Any]]]:
             redactions.append(
                 {
                     "tag": "PCI",
-                    "start": match.start(),
-                    "end": match.end(),
+                    "start": 0,
+                    "end": len(text),
                     "value": "[REDACTED_PCI]",
                 }
             )
+    compact = compact_detection_text(text)
+    for tag, proposed_action, pattern in [
+        ("CRED", "block", AWS_KEY_RE),
+        ("CRED", "block", JWT_RE),
+    ]:
+        if pattern.search(compact) and tag not in tags:
+            action = strictest(action, proposed_action)
+            tags.append(tag)
+            redactions.append({"tag": tag, "start": 0, "end": len(text), "value": "[REDACTED_%s]" % tag})
     return action, tags, redactions
 
 
@@ -152,6 +191,7 @@ class GovernanceGate:
                 edge.to_key = key_map.get(edge.to_key, sanitize_string(edge.to_key))
                 edge.attributes = sanitize_value(edge.attributes)
             sanitized.policy_entries = sanitize_value(sanitized.policy_entries)
+            sanitized.proposed_tags = sanitize_value(sanitized.proposed_tags)
             sanitized.source_refs = sanitize_value(sanitized.source_refs)
         else:
             sanitized.nodes = []
@@ -159,6 +199,18 @@ class GovernanceGate:
             sanitized.policy_entries = []
             sanitized.proposed_tags = []
             sanitized.source_refs = []
+
+        post_action, post_tags, post_redactions = text_hits(sanitized.model_dump_json())
+        if action != "block" and post_tags:
+            tags.extend(tag for tag in post_tags if tag not in tags)
+            redactions.extend(post_redactions)
+            action = strictest(action, post_action)
+            if action == "block":
+                sanitized.nodes = []
+                sanitized.edges = []
+                sanitized.policy_entries = []
+                sanitized.proposed_tags = []
+                sanitized.source_refs = []
 
         return GovernanceDecision(
             action=action,

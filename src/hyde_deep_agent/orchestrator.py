@@ -16,7 +16,9 @@ from hyde_deep_agent.api_models import (
 )
 from hyde_deep_agent.config import Settings, get_settings
 from hyde_deep_agent.data_sources import active_data_sources
+from hyde_deep_agent.opencode_render import runtime_model_selector
 from hyde_deep_agent.opencode_runtime import RuntimeManager
+from hyde_deep_agent.runtime_security import validate_runtime_base_url
 from hyde_deep_agent.s3_store import S3Store
 from hyde_deep_agent.store import store
 from hyde_deep_agent.trajectory import TrajectoryRecorder
@@ -46,11 +48,12 @@ class HydeOrchestrator:
         instance = store.runtimes.get("default")
         if instance is None or instance.status != "running":
             raise RuntimeError("OpenCode runtime did not start")
-        with httpx.Client(auth=("opencode", self.settings.runtime_password), timeout=60) as client:
+        base_url = validate_runtime_base_url(instance.url)
+        with httpx.Client(timeout=60) as client:
             session_id = request.session_id
             if not session_id:
                 started = time.perf_counter()
-                response = client.post(instance.url + "/session", json={"title": "Hyde run %s" % run.id})
+                response = client.post(base_url + "/session", json={"title": "Hyde run %s" % run.id})
                 recorder.record_runtime_http(
                     method="POST",
                     path="/session",
@@ -68,12 +71,11 @@ class HydeOrchestrator:
             prompt = self.build_run_prompt(run, request, control_plane)
             body = {
                 "agent": control_plane.spec.orchestrator.name,
-                "providerID": control_plane.spec.orchestrator.model.provider,
-                "modelID": control_plane.spec.orchestrator.model.model,
                 "parts": [{"type": "text", "text": prompt}],
             }
+            body.update(runtime_model_selector(control_plane.spec.orchestrator.model))
             started = time.perf_counter()
-            response = client.post(instance.url + "/session/%s/prompt_async" % session_id, json=body)
+            response = client.post(base_url + "/session/%s/prompt_async" % session_id, json=body)
             try:
                 response_payload = response.json() if response.content else None
             except Exception:
@@ -125,7 +127,7 @@ class HydeOrchestrator:
             "You are the OpenCode Hyde orchestrator. Perform Plan -> Execute -> Merge entirely through OpenCode agents/subagents and Hyde tools.%s\n"
             "Do not use deterministic Python scouts. Do not write directly to RDS or S3.\n\n"
             "Required tool workflow:\n"
-            "1. Inspect the configured data sources using OpenCode read/glob/grep/list/bash tools.\n"
+            "1. Inspect the configured data sources using OpenCode read/glob/grep/list tools.\n"
             "2. Delegate to configured subagents with task for dataset profiling, source reflection, query-log analysis, contracts, and any control-plane-defined work.\n"
             "3. Call `python .opencode/tools/hyde_tool.py source-manifest:create '{\"run_id\":\"%s\",\"limit\":%s}'`.\n"
             "4. Create concise structured graph patches from your and subagent findings. Each patch must include `run_id`, `scout_name`, `nodes`, `edges`, `policy_entries`, `proposed_tags`, and `source_refs`.\n"
@@ -180,7 +182,6 @@ class HydeOrchestrator:
                 if stable >= 2 and not self.snapshot_has_active_parts(last_state):
                     final_snapshot = recorder.snapshot_runtime_session(
                         base_url=instance.url,
-                        password=self.settings.runtime_password,
                         session_id=run.session_id,
                         include_children=True,
                     )
@@ -194,8 +195,8 @@ class HydeOrchestrator:
 
     def lightweight_runtime_state(self, base_url: str, session_id: str, recorder: TrajectoryRecorder) -> Dict[str, Any]:
         state: Dict[str, Any] = {"session_id": session_id, "messages": []}
-        auth = ("opencode", self.settings.runtime_password)
-        with httpx.Client(auth=auth, timeout=30) as client:
+        safe_base_url = validate_runtime_base_url(base_url)
+        with httpx.Client(timeout=30) as client:
             for path, key, params in [
                 ("/session/%s" % session_id, "session", None),
                 ("/session/%s/message" % session_id, "messages", {"limit": 50}),
@@ -203,7 +204,7 @@ class HydeOrchestrator:
             ]:
                 started = time.perf_counter()
                 try:
-                    response = client.get(base_url.rstrip("/") + path, params=params)
+                    response = client.get(safe_base_url + path, params=params)
                     payload = response.json() if response.content else None
                     recorder.record_runtime_http(
                         method="GET",
@@ -261,12 +262,16 @@ class HydeOrchestrator:
         }
         if request.context.get("run_id"):
             run_kwargs["id"] = str(request.context["run_id"])
-        run = RunResource(**run_kwargs)
+        existing = store.runs.get(str(run_kwargs.get("id"))) if run_kwargs.get("id") else None
+        run = existing if existing is not None else RunResource(**run_kwargs)
+        run.control_plane_id = request.control_plane_id
+        run.session_id = request.session_id
         store.runs[run.id] = run
         run.status = RunStatus.running
         run.started_at = datetime.now(timezone.utc)
         run.current_agent = control_plane.spec.orchestrator.name
         run.progress["execution_mode"] = "opencode"
+        run.progress["request"] = request.model_dump(mode="json")
         run.result["dry_run"] = request.dry_run
         recorder = TrajectoryRecorder(run.id, control_plane=control_plane, s3=self.s3)
         self.s3.write_run_index(run.id, run.model_dump(mode="json"))
@@ -290,7 +295,6 @@ class HydeOrchestrator:
             self.emit(run.id, "runtime.started", {"runtime_id": instance.id, "url": instance.url, "status": instance.status})
             sse_stop, sse_thread = recorder.start_runtime_event_stream(
                 base_url=instance.url,
-                password=self.settings.runtime_password,
                 runtime_id=instance.id,
             )
             session_id = self.create_or_prompt_runtime_session(run, request, control_plane, recorder)
