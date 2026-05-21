@@ -46,16 +46,16 @@ jobs:
           version: "0.11.15"
 
       - name: Install dependencies
-        run: uv sync --frozen --no-dev
+        run: uv sync --python 3.11 --frozen --no-dev
 
       - name: Run unit tests
-        run: uv run python -m unittest discover -s tests -v
+        run: uv run --python 3.11 python -m unittest discover -s tests -v
 
       - name: Install Nuitka
-        run: uv pip install nuitka ordered-set zstandard
+        run: uv pip install --python .venv/bin/python nuitka ordered-set zstandard
 
       - name: Build Nuitka protected artifacts
-        run: uv run python scripts/security/build_protected_context.py
+        run: uv run --python 3.11 python scripts/security/build_protected_context.py
 
       - name: Build protected Docker image
         run: |
@@ -75,7 +75,11 @@ jobs:
             fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:18080/v1/health
+          if ! curl -fsS http://127.0.0.1:18080/v1/health; then
+            docker ps -a
+            docker logs hyde-deep-agent-release-smoke || true
+            exit 1
+          fi
           test "$(docker exec hyde-deep-agent-release-smoke id -u)" != "0"
           test -z "$(docker exec hyde-deep-agent-release-smoke sh -c "find /app/src /app/protected -name '*.py' -print -quit 2>/dev/null")"
 
