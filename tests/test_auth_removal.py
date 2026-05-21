@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -12,12 +13,16 @@ class AuthRemovalTests(unittest.TestCase):
         app.openapi_schema = None
         self.client = TestClient(app)
 
-    def test_control_plane_routes_do_not_require_bearer_auth(self) -> None:
+    def test_control_plane_routes_require_loopback_or_admin_auth(self) -> None:
         response = self.client.get("/v1/status")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 403)
 
         stale_auth = self.client.get("/v1/status", headers={"authorization": "Bearer definitely-wrong"})
-        self.assertEqual(stale_auth.status_code, 200)
+        self.assertEqual(stale_auth.status_code, 403)
+
+        with patch("hyde_deep_agent.api.get_settings", return_value=Settings(admin_token="secret-token")):
+            authorized = self.client.get("/v1/status", headers={"authorization": "Bearer secret-token"})
+        self.assertEqual(authorized.status_code, 200)
 
     def test_openapi_and_docs_endpoints_are_disabled(self) -> None:
         for path in ("/openapi.json", "/docs", "/redoc"):
@@ -28,6 +33,7 @@ class AuthRemovalTests(unittest.TestCase):
     def test_settings_do_not_expose_api_or_runtime_auth_secrets(self) -> None:
         settings = Settings()
         self.assertFalse(hasattr(settings, "api_token"))
+        self.assertTrue(hasattr(settings, "admin_token"))
         self.assertFalse(hasattr(settings, "runtime_password"))
 
     def test_generated_tool_script_does_not_send_auth_headers(self) -> None:

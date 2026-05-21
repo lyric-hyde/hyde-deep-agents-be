@@ -63,7 +63,7 @@ def create_temp_control_plane_resources(c: httpx.Client) -> Dict[str, str]:
             "mode": "subagent",
             "prompt": "Inspect one configured source and report HYDE_LOSSLESS_VERIFY with structured graph patch ideas.",
             "skills": [skill_name],
-            "tools": ["read", "glob", "grep", "list", "bash", "skill"],
+            "tools": ["read", "glob", "grep", "list", "skill"],
             "steps": 12,
         },
     }

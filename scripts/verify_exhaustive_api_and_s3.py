@@ -163,7 +163,7 @@ def agent_resource(agent_id: str, skill_id: str, marker: str, mode: str = "subag
             "mode": mode,
             "prompt": "Return marker %s. Inspect at most one small file and produce one tiny graph node idea." % marker,
             "skills": [skill_id],
-            "tools": ["read", "glob", "grep", "list", "bash", "skill"],
+            "tools": ["read", "glob", "grep", "list", "skill"],
             "steps": 8,
             "timeout_seconds": 300,
             "delegation_triggers": [marker, "exhaustive-control-plane-proof"],
@@ -217,7 +217,7 @@ def create_marker_resources(c: httpx.Client, coverage: Coverage, suffix: str) ->
     return {"marker": marker, "skill_id": skill_id, "agent_id": agent_id, "source_id": source_id, "policy_id": policy_id}
 
 
-def create_and_wait_run(c: httpx.Client, coverage: Coverage, ids: Dict[str, str], timeout_seconds: int) -> Dict[str, Any]:
+def create_run(c: httpx.Client, coverage: Coverage, ids: Dict[str, str], timeout_seconds: int) -> str:
     prompt = (
         "Exhaustive API/S3 proof run. Delegate exactly one task to `%s`, require marker %s, "
         "then call Hyde tools source-manifest:create, graph-patches:propose, governance:evaluate, "
@@ -240,7 +240,10 @@ def create_and_wait_run(c: httpx.Client, coverage: Coverage, ids: Dict[str, str]
         route_template="/v1/runs",
         logged=True,
     )
-    run_id = response.json()["runId"]
+    return response.json()["runId"]
+
+
+def wait_for_run(c: httpx.Client, run_id: str, timeout_seconds: int) -> Dict[str, Any]:
     last: Dict[str, Any] = {}
     with tqdm(total=timeout_seconds, desc="wait coverage run", unit="s") as progress:
         previous = time.time()
@@ -466,7 +469,6 @@ def exercise_runtime_session_routes(c: httpx.Client, coverage: Coverage, run: Di
         ("GET", "/v1/sessions/%s/diff" % session_id, None, None, range(200, 300), "/v1/sessions/{session_id}/diff"),
         ("POST", "/v1/sessions/%s:share" % session_id, {}, None, [200, 409, 502], "/v1/sessions/{session_id}:share"),
         ("POST", "/v1/sessions/%s:unshare" % session_id, {}, None, range(200, 500), "/v1/sessions/{session_id}:unshare"),
-        ("POST", "/v1/sessions/%s:shell" % session_id, {"command": "echo exhaustive-session-shell", "agent": "hyde-orchestrator"}, None, range(200, 500), "/v1/sessions/{session_id}:shell"),
     ]
     for method, path, body, params, expected, template in tqdm(read_cases, desc="runtime session routes"):
         call(c, coverage, method, path, run_id=run_id, json_payload=body, params=params, expected=expected, route_template=template)
@@ -567,7 +569,18 @@ def exercise_workspace_and_misc(c: httpx.Client, coverage: Coverage, run_id: str
         ("POST", "/v1/questions/missing:reject", {}, None, [404], "/v1/questions/{question_id}:reject"),
     ]
     for method, path, body, params, expected, template in tqdm(cases, desc="workspace misc routes"):
-        call(c, coverage, method, path, run_id=run_id, json_payload=body, params=params, expected=expected, route_template=template)
+        call(
+            c,
+            coverage,
+            method,
+            path,
+            run_id=run_id,
+            json_payload=body,
+            params=params,
+            expected=expected,
+            route_template=template,
+            logged=not path.startswith("/v1/readiness"),
+        )
     coverage.skipped.extend(
         [
             {"route": "/v1/admin/credentials/{provider_id}", "reason": "would mutate provider credentials"},
@@ -787,10 +800,12 @@ def main() -> int:
     with client(args) as c:
         public_and_auth_checks(c, coverage, args)
         ids = create_marker_resources(c, coverage, suffix)
-        run = create_and_wait_run(c, coverage, ids, args.timeout_seconds)
-        run_id = run["id"]
-        exercise_control_plane(c, coverage, run_id, ids, suffix)
+        run_id = create_run(c, coverage, ids, args.timeout_seconds)
+        # Internal tool routes reject terminal runs; exercise them while the
+        # OpenCode run is still queued/running, matching the production call pattern.
         patch_id = exercise_internal_tools(c, coverage, run_id, ids, suffix)
+        run = wait_for_run(c, run_id, args.timeout_seconds)
+        exercise_control_plane(c, coverage, run_id, ids, suffix)
         exercise_governance_and_patch_routes(c, coverage, run_id, ids, patch_id)
         exercise_run_routes(c, coverage, run, run_id)
         exercise_runtime_session_routes(c, coverage, run, run_id)

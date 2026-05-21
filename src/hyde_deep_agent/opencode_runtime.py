@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import time
@@ -27,6 +28,7 @@ SAFE_SUBPROCESS_ENV_KEYS = {
     "NODE_EXTRA_CA_CERTS",
     "TMPDIR",
 }
+RUNTIME_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def runtime_aws_env(settings: Settings) -> Dict[str, str]:
@@ -37,12 +39,39 @@ def runtime_aws_env(settings: Settings) -> Dict[str, str]:
     }
 
 
+def is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_workspace_root(settings: Settings) -> Path:
+    workspace_root = settings.workspace_root.expanduser().resolve()
+    data_root = Path(settings.data_root).expanduser().resolve()
+    if workspace_root == data_root or is_relative_to(workspace_root, data_root):
+        raise ValueError("workspace_root must be separate from data_root")
+    return workspace_root
+
+
+def validate_runtime_id(runtime_id: str) -> str:
+    if not RUNTIME_ID_RE.match(runtime_id):
+        raise ValueError("runtime_id must match %s" % RUNTIME_ID_RE.pattern)
+    return runtime_id
+
+
 class RuntimeManager:
     def __init__(self, settings: Optional[Settings] = None) -> None:
         self.settings = settings or get_settings()
 
     def workspace_for(self, runtime_id: str) -> Path:
-        return self.settings.workspace_root / runtime_id
+        root = validate_workspace_root(self.settings)
+        runtime_id = validate_runtime_id(runtime_id)
+        workspace = (root / runtime_id).resolve()
+        if not is_relative_to(workspace, root) or workspace == root:
+            raise ValueError("runtime workspace escapes workspace_root")
+        return workspace
 
     def render(self, control_plane: ControlPlaneResource, runtime_id: str = "default") -> Dict[str, Any]:
         return render_workspace(control_plane, self.workspace_for(runtime_id))

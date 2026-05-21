@@ -27,7 +27,7 @@ Bedrock model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
 Default tenant id: 00000000-0000-0000-0000-000000000001
 ```
 
-The API process uses the EC2 role through the AWS SDK. OpenCode must not receive static AWS keys, Hyde tokens, or runtime passwords. OpenCode reaches Bedrock through Hyde's loopback OpenAI-compatible model proxy.
+The API process uses the EC2 role through the AWS SDK. OpenCode must not receive static AWS keys, Hyde tokens, or runtime passwords. OpenCode reaches Bedrock through Hyde's loopback OpenAI-compatible model proxy. Non-health API routes require the caller to be in the API process loopback namespace or to present a configured admin token, so run live control-plane checks with `docker exec` unless you intentionally configure `HYDE_DEEP_AGENT_ADMIN_TOKEN`.
 
 Before starting, check the host:
 
@@ -52,6 +52,8 @@ Run unit tests in the image:
 ```bash
 docker run --rm --platform linux/amd64 \
   -v /home/ec2-user/hyde-deep-agent/tests:/app/tests:ro \
+  -v /home/ec2-user/hyde-deep-agent/Dockerfile:/app/Dockerfile:ro \
+  -v /home/ec2-user/hyde-deep-agent/docker:/app/docker:ro \
   hyde-deep-agent:linux-amd64 \
   python -m unittest discover -s /app/tests -v
 ```
@@ -75,6 +77,7 @@ docker run -d \
   -e HYDE_DEEP_AGENT_RUNTIME_PORT=4096 \
   -v /home/ec2-user/data:/home/ec2-user/data:ro \
   -v /opt/asr-docker-dev:/opt/asr-docker-dev:ro \
+  -v hyde-deep-agent-workspace:/workspace \
   hyde-deep-agent:linux-amd64
 ```
 
@@ -102,6 +105,9 @@ PY
 Check the OpenCode subprocess environment:
 
 ```bash
+docker exec hyde-deep-agent curl -sS -X POST \
+  http://127.0.0.1:8080/v1/control-planes/default:activate >/tmp/hyde-activate.json
+
 docker exec -i hyde-deep-agent python - <<'PY'
 from pathlib import Path
 
@@ -359,11 +365,11 @@ echo "$SESSION_ID"
 Inspect the active control plane, rendered runtime config, runtime agents, and session children:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/control-planes/default | python3 -m json.tool | sed -n '1,160p'
-curl -s -X POST http://127.0.0.1:8080/v1/control-planes/default:render-runtime | python3 -m json.tool | sed -n '1,220p'
-curl -s http://127.0.0.1:8080/v1/runtimes/default/config | python3 -m json.tool | sed -n '1,260p'
-curl -s http://127.0.0.1:8080/v1/runtimes/default/agents | python3 -m json.tool | sed -n '1,260p'
-curl -s http://127.0.0.1:8080/v1/sessions/$SESSION_ID/children | python3 -m json.tool
+docker exec hyde-deep-agent curl -s http://127.0.0.1:8080/v1/control-planes/default | python3 -m json.tool | sed -n '1,160p'
+docker exec hyde-deep-agent curl -s -X POST http://127.0.0.1:8080/v1/control-planes/default:render-runtime | python3 -m json.tool | sed -n '1,220p'
+docker exec hyde-deep-agent curl -s http://127.0.0.1:8080/v1/runtimes/default/config | python3 -m json.tool | sed -n '1,260p'
+docker exec hyde-deep-agent curl -s http://127.0.0.1:8080/v1/runtimes/default/agents | python3 -m json.tool | sed -n '1,260p'
+docker exec -e SESSION_ID="$SESSION_ID" hyde-deep-agent sh -c 'curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/children"' | python3 -m json.tool
 ```
 
 Passing criteria:
@@ -376,12 +382,12 @@ Passing criteria:
 - The verifier-created subagent exists in runtime config and S3 evidence.
 - The session has at least one child session.
 - Child session agent matches a configured subagent, such as `hyde-exhaustive-agent-*`.
-- Runtime permission profile renders permissive PoC/yolo-style tool access, while durable graph writes still go through Hyde internal tools and governance.
+- Runtime permission profile does not render shell tools such as `bash`; durable graph writes still go through Hyde internal tools and governance.
 
 Inspect parent and child messages:
 
 ```bash
-curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/messages?limit=50" | python3 -m json.tool | sed -n '1,260p'
+docker exec -e SESSION_ID="$SESSION_ID" hyde-deep-agent sh -c 'curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/messages?limit=50"' | python3 -m json.tool | sed -n '1,260p'
 ```
 
 Passing criteria:
@@ -490,15 +496,19 @@ PY
 The exhaustive verifier exercises dry-run and safe tool flows. For a direct data-derived RDS proof, commit one explicit non-dry-run patch based on the source manifest.
 
 ```bash
-docker exec -e RUN_ID="$RUN_ID" -i hyde-deep-agent python - <<'PY'
-import json, os, httpx
+docker exec -i hyde-deep-agent python - <<'PY'
+import json, httpx
 
-run_id = os.environ["RUN_ID"]
-headers = {"x-hyde-run-id": run_id}
-
-with httpx.Client(base_url="http://127.0.0.1:8080", timeout=120, headers=headers) as client:
+with httpx.Client(base_url="http://127.0.0.1:8080", timeout=120) as client:
+    created = client.post(
+        "/v1/runs",
+        json={"prompt": "RDS context graph proof helper run.", "dry_run": False, "limit": 1},
+    ).json()
+    run_id = created["runId"]
+    headers = {"x-hyde-run-id": run_id}
     manifest = client.post(
         "/v1/internal/tools/source-manifest:create",
+        headers=headers,
         json={"run_id": run_id, "limit": 1},
     ).json()["manifest"]
 
@@ -534,25 +544,30 @@ with httpx.Client(base_url="http://127.0.0.1:8080", timeout=120, headers=headers
         "source_refs": [f"file:///home/ec2-user/data/{rel}"],
     }
 
-    proposed = client.post("/v1/internal/tools/graph-patches:propose", json=patch).json()
+    proposed = client.post("/v1/internal/tools/graph-patches:propose", headers=headers, json=patch).json()
     patch_id = proposed["patch_id"]
     decision = client.post(
         "/v1/internal/tools/governance:evaluate",
+        headers=headers,
         json={"run_id": run_id, "patch_id": patch_id},
     ).json()
     commit = client.post(
         "/v1/internal/tools/graph-patches:commit",
-        json={"run_id": run_id, "patch_id": patch_id, "dry_run": False},
+        headers=headers,
+        json={"run_id": run_id, "patch_id": patch_id},
     ).json()
-    export = client.post("/v1/internal/tools/graph:export", json={"run_id": run_id}).json()
+    export = client.post("/v1/internal/tools/graph:export", headers=headers, json={"run_id": run_id}).json()
 
-print(json.dumps({
+result = {
+    "run_id": run_id,
     "manifest_file": first_file,
     "patch_id": patch_id,
     "decision": decision["decision"],
     "commit": commit,
     "export_uri": export["export"].get("s3_uri"),
-}, indent=2, default=str))
+}
+open("/tmp/hyde-rds-proof.json", "w", encoding="utf-8").write(json.dumps(result, default=str))
+print(json.dumps(result, indent=2, default=str))
 PY
 ```
 
@@ -567,12 +582,12 @@ Passing criteria:
 Query RDS through the application DB client:
 
 ```bash
-docker exec -e RUN_ID="$RUN_ID" -i hyde-deep-agent python - <<'PY'
+docker exec -i hyde-deep-agent python - <<'PY'
 import json, os
 from psycopg.rows import dict_row
 from hyde_deep_agent.db import ContextGraphDb
 
-run_id = os.environ["RUN_ID"]
+run_id = json.load(open("/tmp/hyde-rds-proof.json"))["run_id"]
 db = ContextGraphDb()
 
 with db.connect() as conn:
@@ -679,45 +694,45 @@ Detailed runtime messages, tool calls, model proxy calls, and API trajectories s
 The data-derived patch above verifies the safe `allow` path. Also test a blocked sensitive patch:
 
 ```bash
-docker exec -e RUN_ID="$RUN_ID" -i hyde-deep-agent python - <<'PY'
-import json, os, httpx
+docker exec -i hyde-deep-agent python - <<'PY'
+import json, httpx
 
-run_id = os.environ["RUN_ID"]
-patch = {
-    "run_id": run_id,
-    "scout_name": "governance-block-verifier",
-    "nodes": [{
-        "type": "secret",
-        "canonical_key": "secret:AKIAABCDEFGHIJKLMNOP",
-        "display_name": "Card 4111111111111111",
-        "attributes": {
-            "email": "person@example.com",
-            "secret": "AKIAABCDEFGHIJKLMNOP",
-            "card": "4111111111111111",
-        },
-        "policy_tags": [],
-        "source_uri": "file:///home/ec2-user/data/x.json",
-    }],
-    "edges": [],
-    "policy_entries": [],
-    "proposed_tags": [],
-    "source_refs": ["file:///home/ec2-user/data/x.json"],
-}
+with httpx.Client(base_url="http://127.0.0.1:8080", timeout=120) as client:
+    created = client.post(
+        "/v1/runs",
+        json={"prompt": "Governance block proof helper run.", "dry_run": False, "limit": 1},
+    ).json()
+    run_id = created["runId"]
+    headers = {"x-hyde-run-id": run_id}
+    patch = {
+        "run_id": run_id,
+        "scout_name": "governance-block-verifier",
+        "nodes": [{
+            "type": "secret",
+            "canonical_key": "secret:AKIAABCDEFGHIJKLMNOP",
+            "display_name": "Card 4111111111111111",
+            "attributes": {
+                "email": "person@example.com",
+                "secret": "AKIAABCDEFGHIJKLMNOP",
+                "card": "4111111111111111",
+            },
+            "policy_tags": [],
+            "source_uri": "file:///home/ec2-user/data/x.json",
+        }],
+        "edges": [],
+        "policy_entries": [],
+        "proposed_tags": [],
+        "source_refs": ["file:///home/ec2-user/data/x.json"],
+    }
+    commit = client.post("/v1/internal/tools/graph-patches:commit", headers=headers, json=patch).json()
 
-with httpx.Client(base_url="http://127.0.0.1:8080", timeout=120, headers={"x-hyde-run-id": run_id}) as client:
-    proposed = client.post("/v1/internal/tools/graph-patches:propose", json=patch).json()
-    patch_id = proposed["patch_id"]
-    decision = client.post("/v1/internal/tools/governance:evaluate", json={"run_id": run_id, "patch_id": patch_id}).json()
-    commit = client.post("/v1/internal/tools/graph-patches:commit", json={"run_id": run_id, "patch_id": patch_id, "dry_run": False}).json()
-
-print(json.dumps({"patch_id": patch_id, "decision": decision["decision"], "commit": commit}, indent=2, default=str))
+print(json.dumps({"run_id": run_id, "commit": commit}, indent=2, default=str))
 PY
 ```
 
 Passing criteria:
 
-- `decision.action == "block"`.
-- Policy hits include sensitive classifications such as credentials, PCI, or PII.
+- `commit.action == "block"`.
 - Commit action is blocked.
 - Commit counts do not add graph nodes.
 - S3 contains proposed and sanitized/blocked evidence.
@@ -730,6 +745,8 @@ The scanner must only scan allowed data roots and must reject symlink escapes or
 ```bash
 docker run --rm --platform linux/amd64 \
   -v /home/ec2-user/hyde-deep-agent/tests:/app/tests:ro \
+  -v /home/ec2-user/hyde-deep-agent/Dockerfile:/app/Dockerfile:ro \
+  -v /home/ec2-user/hyde-deep-agent/docker:/app/docker:ro \
   hyde-deep-agent:linux-amd64 \
   python -m unittest tests.test_scanner_hardening tests.test_tenant_s3_config_hardening -v
 ```
@@ -737,7 +754,7 @@ docker run --rm --platform linux/amd64 \
 Manually verify the API rejects a local data source outside the allowed root:
 
 ```bash
-curl -sS -X POST http://127.0.0.1:8080/v1/data-sources \
+docker exec -i hyde-deep-agent curl -sS -X POST http://127.0.0.1:8080/v1/data-sources \
   -H 'content-type: application/json' \
   -d '{
     "metadata": {"id": "bad-root", "name": "bad-root"},
@@ -829,8 +846,8 @@ Meaning:
 Check:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/runtimes/default/config | python3 -m json.tool | grep -A20 hyde-bedrock-proxy
-docker logs --since 10m hyde-deep-agent | grep model-proxy || true
+docker exec hyde-deep-agent curl -s http://127.0.0.1:8080/v1/runtimes/default/config | python3 -m json.tool | sed -n '1,220p'
+docker logs --since 10m hyde-deep-agent | python3 -c 'import sys; [print(line, end="") for line in sys.stdin if "model-proxy" in line]'
 ```
 
 Expected:
@@ -847,8 +864,8 @@ Meaning:
 Check:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/sessions/$SESSION_ID/children | python3 -m json.tool
-curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/messages?limit=50" | python3 -m json.tool | sed -n '1,260p'
+docker exec -e SESSION_ID="$SESSION_ID" hyde-deep-agent sh -c 'curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/children"' | python3 -m json.tool
+docker exec -e SESSION_ID="$SESSION_ID" hyde-deep-agent sh -c 'curl -s "http://127.0.0.1:8080/v1/sessions/$SESSION_ID/messages?limit=50"' | python3 -m json.tool | sed -n '1,260p'
 ```
 
 Expected:

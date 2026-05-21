@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hyde_deep_agent.data_sources import active_data_sources
+from hyde_deep_agent.defaults import default_control_plane
 from hyde_deep_agent.scanner import scan_data_root
 
 
@@ -37,6 +39,12 @@ class ScannerHardeningTests(unittest.TestCase):
             manifest = scan_data_root(allowed, limit=1, allowed_roots=[allowed])
 
         self.assertEqual(len(manifest.files), 1)
+
+    def test_unknown_data_source_id_does_not_fall_back_to_default_local(self) -> None:
+        control_plane = default_control_plane()
+
+        with self.assertRaises(ValueError):
+            active_data_sources(control_plane, ["missing-source"])
 
 
 if __name__ == "__main__":

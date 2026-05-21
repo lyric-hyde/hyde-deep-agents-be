@@ -29,7 +29,8 @@ class ApiSecurityHardeningTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_admin_credentials_reject_unknown_provider_before_proxy(self) -> None:
-        response = self.client.put("/v1/admin/credentials/not-a-provider", json={"apiKey": "secret"})
+        with patch.object(api, "is_loopback_client", return_value=True):
+            response = self.client.put("/v1/admin/credentials/not-a-provider", json={"apiKey": "secret"})
         self.assertEqual(response.status_code, 403)
 
     def test_admin_credentials_are_not_mutable_from_public_api(self) -> None:
@@ -51,9 +52,16 @@ class ApiSecurityHardeningTests(unittest.TestCase):
         self.assertEqual(single.status_code, 403)
         self.assertEqual(all_runtimes.status_code, 403)
 
+    def test_session_shell_route_is_removed(self) -> None:
+        routes = {getattr(route, "path", "") for route in app.routes}
+        self.assertNotIn("/v1/sessions/{session_id}:shell", routes)
+        with patch.object(api, "is_loopback_client", return_value=True):
+            response = self.client.post("/v1/sessions/ses_any:shell", json={"command": "id"})
+        self.assertEqual(response.status_code, 405)
+
     def test_approval_reply_does_not_fabricate_success_on_runtime_failure(self) -> None:
         store.approvals["approval-1"] = {"response": "pending"}
-        with patch.object(api, "runtime_client", return_value=FailingRuntimeClient()):
+        with patch.object(api, "is_loopback_client", return_value=True), patch.object(api, "runtime_client", return_value=FailingRuntimeClient()):
             response = self.client.post("/v1/approvals/approval-1:reply", json={"response": "approve"})
 
         self.assertEqual(response.status_code, 502)
