@@ -1,0 +1,154 @@
+name: Protected Release, DAST, Trivy, ECR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    name: Protected image release
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ap-south-1
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      ECR_REGISTRY: 241511115902.dkr.ecr.ap-south-1.amazonaws.com
+      ECR_REPOSITORY: hyde/deep-agent
+      IMAGE_REPOSITORY_URI: 241511115902.dkr.ecr.ap-south-1.amazonaws.com/hyde/deep-agent
+      EVIDENCE_DATE: "2026-05-21"
+      EVIDENCE_DIR: security-evidence/2026-05-21
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.15"
+
+      - name: Install dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Run unit tests
+        run: uv run python -m unittest discover -s tests -v
+
+      - name: Install Nuitka
+        run: uv pip install nuitka ordered-set zstandard
+
+      - name: Build Nuitka protected artifacts
+        run: uv run python scripts/security/build_protected_context.py
+
+      - name: Build protected Docker image
+        run: |
+          IMAGE_REF="${IMAGE_REPOSITORY_URI}:${GITHUB_SHA}"
+          LATEST_REF="${IMAGE_REPOSITORY_URI}:main-latest"
+          echo "IMAGE_REF=${IMAGE_REF}" >> "$GITHUB_ENV"
+          echo "LATEST_REF=${LATEST_REF}" >> "$GITHUB_ENV"
+          docker build -t "${IMAGE_REF}" -t "${LATEST_REF}" .
+
+      - name: Verify protected image and API health
+        run: |
+          docker rm -f hyde-deep-agent-release-smoke >/dev/null 2>&1 || true
+          docker run -d --name hyde-deep-agent-release-smoke -p 18080:8080 "${IMAGE_REF}"
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/v1/health; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:18080/v1/health
+          test "$(docker exec hyde-deep-agent-release-smoke id -u)" != "0"
+          test -z "$(docker exec hyde-deep-agent-release-smoke sh -c "find /app/src /app/protected -name '*.py' -print -quit 2>/dev/null")"
+
+      - name: Run OWASP ZAP baseline DAST
+        run: |
+          mkdir -p "${EVIDENCE_DIR}/dast"
+          docker run --rm --network host \
+            -v "${PWD}/${EVIDENCE_DIR}/dast:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t http://127.0.0.1:18080 \
+            -J zap-baseline.json \
+            -r zap-baseline.html \
+            -w zap-baseline.md || true
+
+      - name: Prepare container evidence directory
+        run: mkdir -p "${EVIDENCE_DIR}/container"
+
+      - name: Run Trivy JSON scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          format: json
+          output: ${{ env.EVIDENCE_DIR }}/container/trivy.json
+          severity: CRITICAL,HIGH,MEDIUM,LOW
+
+      - name: Run Trivy table scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          format: table
+          output: ${{ env.EVIDENCE_DIR }}/container/trivy.txt
+          severity: CRITICAL,HIGH
+
+      - name: Summarize Trivy scan
+        run: |
+          IMAGE_DIGEST="$(docker image inspect --format='{{.Id}}' "${IMAGE_REF}")"
+          TRIVY_VERSION="$(trivy --version | head -n 1)"
+          python scripts/security/summarize_trivy.py \
+            --report "${EVIDENCE_DIR}/container/trivy.json" \
+            --output "${EVIDENCE_DIR}/container/summary.md" \
+            --image-ref "${IMAGE_REF}" \
+            --image-digest "${IMAGE_DIGEST}" \
+            --trivy-version "${TRIVY_VERSION}" \
+            --scan-timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Write evidence README
+        run: |
+          cat > "${EVIDENCE_DIR}/README.md" <<EOF
+          # Security Evidence ${EVIDENCE_DATE}
+
+          Repo: ${{ github.server_url }}/${{ github.repository }}
+          Branch: ${GITHUB_REF_NAME}
+          Commit SHA: ${GITHUB_SHA}
+          Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          ## Files
+          - container/trivy.json
+          - container/trivy.txt
+          - container/summary.md
+          - dast/zap-baseline.json
+          - dast/zap-baseline.html
+          - dast/zap-baseline.md
+
+          ## Remediation owners / ETAs
+          Critical and High findings are owned by the Hyde platform engineering team. Items with available fixed versions should be remediated before release promotion or documented with an exception and customer-approved ETA.
+          EOF
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push image to ECR
+        run: |
+          docker push "${IMAGE_REF}"
+          docker push "${LATEST_REF}"
+
+      - name: Upload container evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-evidence-${{ github.sha }}
+          path: security-evidence/2026-05-21
