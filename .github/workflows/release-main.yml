@@ -3,7 +3,14 @@ name: Protected Release, DAST, Trivy, ECR
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the protected image to ECR
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -23,6 +30,7 @@ jobs:
       EVIDENCE_DATE: "2026-05-21"
       EVIDENCE_DIR: security-evidence/2026-05-21
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      PUBLISH_IMAGE: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -33,7 +41,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8
+        uses: astral-sh/setup-uv@v8.1.0
         with:
           version: "0.11.15"
 
@@ -86,7 +94,7 @@ jobs:
         run: mkdir -p "${EVIDENCE_DIR}/container"
 
       - name: Run Trivy JSON scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_REF }}
           format: json
@@ -94,7 +102,7 @@ jobs:
           severity: CRITICAL,HIGH,MEDIUM,LOW
 
       - name: Run Trivy table scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_REF }}
           format: table
@@ -136,15 +144,18 @@ jobs:
           EOF
 
       - name: Configure AWS credentials
+        if: env.PUBLISH_IMAGE == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR
+        if: env.PUBLISH_IMAGE == 'true'
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Push image to ECR
+        if: env.PUBLISH_IMAGE == 'true'
         run: |
           docker push "${IMAGE_REF}"
           docker push "${LATEST_REF}"
