@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -21,17 +22,18 @@ jobs:
       IMAGE_REPOSITORY_URI: 241511115902.dkr.ecr.ap-south-1.amazonaws.com/hyde/deep-agent
       EVIDENCE_DATE: "2026-05-21"
       EVIDENCE_DIR: security-evidence/2026-05-21
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v8
         with:
           version: "0.11.15"
 
@@ -84,7 +86,7 @@ jobs:
         run: mkdir -p "${EVIDENCE_DIR}/container"
 
       - name: Run Trivy JSON scan
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           image-ref: ${{ env.IMAGE_REF }}
           format: json
@@ -92,7 +94,7 @@ jobs:
           severity: CRITICAL,HIGH,MEDIUM,LOW
 
       - name: Run Trivy table scan
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           image-ref: ${{ env.IMAGE_REF }}
           format: table
@@ -134,7 +136,7 @@ jobs:
           EOF
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -148,7 +150,7 @@ jobs:
           docker push "${LATEST_REF}"
 
       - name: Upload container evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: container-evidence-${{ github.sha }}
           path: security-evidence/2026-05-21
