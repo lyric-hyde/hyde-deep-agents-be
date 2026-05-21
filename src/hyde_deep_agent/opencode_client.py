@@ -6,6 +6,8 @@ from typing import Any, AsyncIterator, Dict, Optional
 
 import httpx
 
+from hyde_deep_agent.runtime_security import validate_runtime_base_url
+
 
 class RuntimeRequestError(Exception):
     def __init__(self, status_code: int, body: Any) -> None:
@@ -18,20 +20,17 @@ class RuntimeClient:
     def __init__(
         self,
         base_url: str,
-        username: str = "opencode",
-        password: Optional[str] = None,
         recorder: Any = None,
         runtime_id: str = "default",
     ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.auth = (username, password) if password else None
+        self.base_url = validate_runtime_base_url(base_url)
         self.recorder = recorder
         self.runtime_id = runtime_id
 
     async def request(self, method: str, path: str, **kwargs: Any) -> Any:
         started = time.perf_counter()
         request_payload = kwargs.get("json") if "json" in kwargs else {"params": kwargs.get("params")}
-        async with httpx.AsyncClient(auth=self.auth, timeout=120) as client:
+        async with httpx.AsyncClient(timeout=120) as client:
             response = await client.request(method, self.base_url + path, **kwargs)
             duration_ms = (time.perf_counter() - started) * 1000
             if response.status_code >= 400:
@@ -119,7 +118,7 @@ class RuntimeClient:
         return await self.request("POST", "/session/%s/abort" % session_id)
 
     async def event_stream(self) -> AsyncIterator[Dict[str, Any]]:
-        async with httpx.AsyncClient(auth=self.auth, timeout=None) as client:
+        async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream("GET", self.base_url + "/event") as response:
                 if response.status_code >= 400:
                     raw = await response.aread()

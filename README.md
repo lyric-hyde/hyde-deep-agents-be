@@ -1,12 +1,12 @@
 # Hyde Deep Agent
 
-Hyde Deep Agent is an EC2-native control plane for configuring and running a Hyde/Fiserv context-graph agent mesh. It exposes a FastAPI/OpenAPI control plane, renders an OpenCode runtime workspace, lets agents/subagents inspect configured data sources directly, gates every durable graph write through Governance, stores the Context Graph in RDS Postgres, and stores full run trajectories/logs in S3.
+Hyde Deep Agent is an EC2-native control plane for configuring and running a Hyde/Fiserv context-graph agent mesh. It exposes a private FastAPI control plane, renders an OpenCode runtime workspace, lets agents/subagents inspect configured data sources directly, gates every durable graph write through Governance, stores the Context Graph in RDS Postgres, and stores full run trajectories/logs in S3.
 
 ## Confirmed PoC Defaults
 
 - AWS region: `us-east-1`
-- S3 bucket: `asr-podman-dev-241511115902-us-east-1`
-- RDS secret: `asr-podman-dev/rds/app`
+- S3 bucket: set `HYDE_DEEP_AGENT_S3_BUCKET`
+- RDS secret: set `HYDE_DEEP_AGENT_RDS_SECRET_ID`
 - Bedrock model: `us.anthropic.claude-sonnet-4-5-20250929-v1:0`
 - Initial local data source: `/home/ec2-user/data`
 
@@ -23,17 +23,10 @@ python -m hyde_deep_agent export
 python -m hyde_deep_agent backfill-trajectories --snapshot-runtime
 ```
 
-The API docs are available at:
+The API is intended to be exposed only inside a private subnet. It does not require application-layer bearer tokens.
 
 ```bash
-curl http://127.0.0.1:8080/openapi.json
-```
-
-Most `/v1/*` routes require the local PoC admin token. The default is `hyde-local-admin`; override it with `HYDE_DEEP_AGENT_API_TOKEN`.
-
-```bash
-export HYDE_TOKEN=hyde-local-admin
-curl -H "Authorization: Bearer $HYDE_TOKEN" http://127.0.0.1:8080/v1/status
+curl http://127.0.0.1:8080/v1/status
 ```
 
 ## Control Plane Examples
@@ -41,15 +34,14 @@ curl -H "Authorization: Bearer $HYDE_TOKEN" http://127.0.0.1:8080/v1/status
 Validate and render the active runtime config:
 
 ```bash
-curl -H "Authorization: Bearer $HYDE_TOKEN" -X POST http://127.0.0.1:8080/v1/control-planes/default:validate
-curl -H "Authorization: Bearer $HYDE_TOKEN" -X POST http://127.0.0.1:8080/v1/control-planes/default:render-runtime
+curl -X POST http://127.0.0.1:8080/v1/control-planes/default:validate
+curl -X POST http://127.0.0.1:8080/v1/control-planes/default:render-runtime
 ```
 
 Change the default local data root through the API:
 
 ```bash
 curl -X PATCH http://127.0.0.1:8080/v1/data-sources/default-local \
-  -H "Authorization: Bearer $HYDE_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"spec":{"root":"/home/ec2-user/data"}}'
 ```
@@ -58,7 +50,6 @@ Start a run:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/runs \
-  -H "Authorization: Bearer $HYDE_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"control_plane_id":"default","limit":50}'
 ```
@@ -66,7 +57,7 @@ curl -X POST http://127.0.0.1:8080/v1/runs \
 Stream run events:
 
 ```bash
-curl -H "Authorization: Bearer $HYDE_TOKEN" -N http://127.0.0.1:8080/v1/runs/<run-id>/events
+curl -N http://127.0.0.1:8080/v1/runs/<run-id>/events
 ```
 
 ## Runtime API Surface
@@ -100,30 +91,32 @@ docker run --rm -p 8080:8080 \
   hyde-deep-agent:latest
 ```
 
+## End-To-End Testing
+
+For the full reviewer workflow covering both implementation plans, OpenCode subagents, lossless S3 trajectories, Governance Gate behavior, and RDS context graph evidence, see [`docs/end_to_end_testing.md`](docs/end_to_end_testing.md).
+
 ## S3 Layout
 
 The app writes under:
 
-```text
-s3://asr-podman-dev-241511115902-us-east-1/hyde-deep-agent/
-```
+Set `HYDE_DEEP_AGENT_S3_BUCKET`; objects are written under the configured prefix.
 
 Important prefixes:
 
-- `runs/<run-id>/manifest.json`
-- `runs/<run-id>/patches/proposed/*.json`
-- `runs/<run-id>/patches/sanitized/*.json`
-- `runs/<run-id>/index.json`
-- `runs/<run-id>/control-plane.json`
-- `runs/<run-id>/runtime-config.json`
-- `runs/<run-id>/trajectory/api-calls/*.json`
-- `runs/<run-id>/trajectory/runtime-events/*.json`
-- `runs/<run-id>/trajectory/sessions/**/*.json`
-- `runs/<run-id>/trajectory/tool-calls/*.json`
-- `runs/<run-id>/trajectory/internal-tools/*.json`
-- `runs/<run-id>/trajectory/governance/*.json`
-- `runs/<run-id>/trajectory/commits/*.json`
-- `runs/<run-id>/trajectory/manifest.json`
+- `tenants/<tenant-id>/runs/<run-id>/manifest.json`
+- `tenants/<tenant-id>/runs/<run-id>/patches/proposed/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/patches/sanitized/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/index.json`
+- `tenants/<tenant-id>/runs/<run-id>/control-plane.json`
+- `tenants/<tenant-id>/runs/<run-id>/runtime-config.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/api-calls/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/runtime-events/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/sessions/**/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/tool-calls/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/internal-tools/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/governance/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/commits/*.json`
+- `tenants/<tenant-id>/runs/<run-id>/trajectory/manifest.json`
 - `graph-backups/<tenant-id>/*.json`
 
 ## RDS

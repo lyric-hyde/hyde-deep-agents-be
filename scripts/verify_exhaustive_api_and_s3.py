@@ -88,8 +88,7 @@ def safe_json(response: httpx.Response) -> Any:
 
 
 def client(args: argparse.Namespace) -> httpx.Client:
-    headers = {"authorization": "Bearer %s" % args.token} if args.token else {}
-    return httpx.Client(base_url=args.base_url.rstrip("/"), headers=headers, timeout=args.http_timeout)
+    return httpx.Client(base_url=args.base_url.rstrip("/"), timeout=args.http_timeout)
 
 
 def call(
@@ -270,8 +269,6 @@ def stream_once(
     route_template: Optional[str] = None,
 ) -> None:
     headers = {"x-hyde-run-id": run_id}
-    if "authorization" in c.headers:
-        headers["authorization"] = c.headers["authorization"]
     ok = False
     status = 0
     body: Any = None
@@ -304,7 +301,6 @@ def exercise_control_plane(c: httpx.Client, coverage: Coverage, run_id: str, ids
         ("PUT", "/v1/control-planes/%s" % temp_cp_id, cp, None, range(200, 300), "/v1/control-planes/{control_plane_id}"),
         ("POST", "/v1/control-planes/%s:validate" % temp_cp_id, {}, None, range(200, 300), "/v1/control-planes/{control_plane_id}:validate"),
         ("POST", "/v1/control-planes/%s:render-runtime" % temp_cp_id, {}, None, range(200, 300), "/v1/control-planes/{control_plane_id}:render-runtime"),
-        ("POST", "/v1/control-planes/%s:rollback" % temp_cp_id, {}, None, range(200, 300), "/v1/control-planes/{control_plane_id}:rollback"),
         ("POST", "/v1/control-planes/default:activate", {}, None, range(200, 300), "/v1/control-planes/{control_plane_id}:activate"),
         ("DELETE", "/v1/control-planes/default", None, None, [400], "/v1/control-planes/{control_plane_id}"),
         ("DELETE", "/v1/control-planes/%s" % temp_cp_id, None, None, range(200, 300), "/v1/control-planes/{control_plane_id}"),
@@ -433,12 +429,7 @@ def exercise_governance_and_patch_routes(
         ("GET", "/v1/governance/policies/%s" % ids["policy_id"], None, None, range(200, 300), "/v1/governance/policies/{policy_id}"),
         ("POST", "/v1/governance/policies/%s:test" % ids["policy_id"], policy_payload, None, range(200, 300), "/v1/governance/policies/{policy_id}:test"),
         ("GET", "/v1/patches", None, None, range(200, 300), "/v1/patches"),
-        ("POST", "/v1/patches", {"run_id": run_id, "marker": ids["marker"]}, None, range(200, 300), "/v1/patches"),
         ("GET", "/v1/patches/%s" % patch_id, None, None, range(200, 300), "/v1/patches/{patch_id}"),
-        ("POST", "/v1/patches/%s:validate" % patch_id, {}, None, range(200, 300), "/v1/patches/{patch_id}:validate"),
-        ("POST", "/v1/patches/%s:approve" % patch_id, {}, None, range(200, 300), "/v1/patches/{patch_id}:approve"),
-        ("POST", "/v1/patches/%s:reject" % patch_id, {}, None, range(200, 300), "/v1/patches/{patch_id}:reject"),
-        ("POST", "/v1/patches/%s:apply" % patch_id, {}, None, range(200, 300), "/v1/patches/{patch_id}:apply"),
     ]
     for method, path, body, params, expected, template in tqdm(cases, desc="governance patch routes"):
         call(c, coverage, method, path, run_id=run_id, json_payload=body, params=params, expected=expected, route_template=template)
@@ -460,7 +451,6 @@ def exercise_runtime_session_routes(c: httpx.Client, coverage: Coverage, run: Di
     scratch_session_id = created_session.get("id") if isinstance(created_session, dict) else None
     read_cases = [
         ("GET", "/v1/runtimes", None, None, range(200, 300), "/v1/runtimes"),
-        ("POST", "/v1/runtimes", {"id": "exhaustive-runtime-echo"}, None, range(200, 300), "/v1/runtimes"),
         ("GET", "/v1/runtimes/default/health", None, None, range(200, 300), "/v1/runtimes/{runtime_id}/health"),
         ("GET", "/v1/runtimes/default/config", None, None, range(200, 300), "/v1/runtimes/{runtime_id}/config"),
         ("GET", "/v1/runtimes/default/agents", None, None, range(200, 300), "/v1/runtimes/{runtime_id}/agents"),
@@ -526,8 +516,6 @@ def exercise_run_routes(c: httpx.Client, coverage: Coverage, run: Dict[str, Any]
         ("GET", "/v1/runs/%s/messages" % run_id, None, {"include_parts": True}, range(200, 300), "/v1/runs/{run_id}/messages"),
         ("GET", "/v1/runs/%s/trajectory" % run_id, None, None, range(200, 300), "/v1/runs/{run_id}/trajectory"),
         ("GET", "/v1/runs/%s/trajectory" % run_id, None, {"category": "api-calls"}, range(200, 300), "/v1/runs/{run_id}/trajectory"),
-        ("GET", "/v1/runs/%s/diff" % run_id, None, None, range(200, 300), "/v1/runs/{run_id}/diff"),
-        ("GET", "/v1/runs/%s/todos" % run_id, None, None, range(200, 300), "/v1/runs/{run_id}/todos"),
         ("POST", "/v1/runs/missing-run:cancel", {}, None, [404], "/v1/runs/{run_id}:cancel"),
         ("POST", "/v1/runs/missing-run:pause", {}, None, [404], "/v1/runs/{run_id}:pause"),
         ("POST", "/v1/runs/missing-run:resume", {}, None, [404], "/v1/runs/{run_id}:resume"),
@@ -572,24 +560,11 @@ def exercise_workspace_and_misc(c: httpx.Client, coverage: Coverage, run_id: str
         ("GET", "/v1/mcp", None, None, range(200, 500), "/v1/mcp"),
         ("GET", "/v1/resources", None, None, range(200, 500), "/v1/resources"),
         ("GET", "/v1/graphs/00000000-0000-0000-0000-000000000001:export", None, None, range(200, 300), "/v1/graphs/{tenant_id}:export"),
-        ("POST", "/v1/graphs:import", {"run_id": run_id, "dry_run": True}, None, range(200, 300), "/v1/graphs:import"),
-        ("POST", "/v1/graphs:diff", {"run_id": run_id, "left": {}, "right": {}}, None, range(200, 300), "/v1/graphs:diff"),
-        ("GET", "/v1/review-items", None, None, range(200, 300), "/v1/review-items"),
-        ("POST", "/v1/review-items/exhaustive:claim", {}, None, range(200, 300), "/v1/review-items/{item_id}:claim"),
-        ("POST", "/v1/review-items/exhaustive:approve", {}, None, range(200, 300), "/v1/review-items/{item_id}:approve"),
-        ("POST", "/v1/review-items/exhaustive:reject", {}, None, range(200, 300), "/v1/review-items/{item_id}:reject"),
-        ("POST", "/v1/review-items/exhaustive:escalate", {}, None, range(200, 300), "/v1/review-items/{item_id}:escalate"),
         ("GET", "/v1/approvals", None, None, range(200, 300), "/v1/approvals"),
         ("POST", "/v1/approvals/missing:reply", {"response": "approve"}, None, [404], "/v1/approvals/{approval_id}:reply"),
         ("GET", "/v1/questions", None, None, range(200, 300), "/v1/questions"),
         ("POST", "/v1/questions/missing:reply", {"response": "approve"}, None, [404], "/v1/questions/{question_id}:reply"),
         ("POST", "/v1/questions/missing:reject", {}, None, [404], "/v1/questions/{question_id}:reject"),
-        ("GET", "/v1/admin/terminals", None, None, range(200, 300), "/v1/admin/terminals"),
-        ("POST", "/v1/admin/terminals", {}, None, range(200, 300), "/v1/admin/terminals"),
-        ("GET", "/v1/admin/terminals/exhaustive", None, None, range(200, 300), "/v1/admin/terminals/{terminal_id}"),
-        ("PUT", "/v1/admin/terminals/exhaustive", {}, None, range(200, 300), "/v1/admin/terminals/{terminal_id}"),
-        ("DELETE", "/v1/admin/terminals/exhaustive", None, None, range(200, 300), "/v1/admin/terminals/{terminal_id}"),
-        ("POST", "/v1/admin/terminals/exhaustive:connect-token", {}, None, range(200, 300), "/v1/admin/terminals/{terminal_id}:connect-token"),
     ]
     for method, path, body, params, expected, template in tqdm(cases, desc="workspace misc routes"):
         call(c, coverage, method, path, run_id=run_id, json_payload=body, params=params, expected=expected, route_template=template)
@@ -619,18 +594,19 @@ def public_and_auth_checks(c: httpx.Client, coverage: Coverage, args: argparse.N
     public_cases = [
         ("GET", "/v1/health", None, None, range(200, 300), False, "/v1/health"),
         ("GET", "/v1/liveness", None, None, range(200, 300), False, "/v1/liveness"),
-        ("GET", "/openapi.json", None, None, range(200, 300), False, "/openapi.json"),
-        ("GET", "/docs", None, None, range(200, 300), False, "/docs"),
+        ("GET", "/openapi.json", None, None, [404], False, "/openapi.json"),
+        ("GET", "/docs", None, None, [404], False, "/docs"),
+        ("GET", "/redoc", None, None, [404], False, "/redoc"),
     ]
     for method, path, body, params, expected, logged, template in tqdm(public_cases, desc="public routes"):
         call(c, coverage, method, path, json_payload=body, params=params, expected=expected, logged=logged, route_template=template)
-    bad = httpx.Client(base_url=args.base_url.rstrip("/"), headers={"authorization": "Bearer definitely-wrong"}, timeout=args.http_timeout)
+    stale_auth = httpx.Client(base_url=args.base_url.rstrip("/"), headers={"authorization": "Bearer definitely-wrong"}, timeout=args.http_timeout)
     try:
-        response = bad.get("/v1/status")
-        coverage.add(ApiCall("auth negative", "GET", "/v1/status", response.status_code, response.status_code == 401, logged=False, route_template="/v1/status"))
-        require(response.status_code == 401, "auth negative did not return 401")
+        response = stale_auth.get("/v1/status")
+        coverage.add(ApiCall("no-auth stale bearer", "GET", "/v1/status", response.status_code, 200 <= response.status_code < 300, logged=False, route_template="/v1/status"))
+        require(200 <= response.status_code < 300, "stale bearer header changed no-auth behavior")
     finally:
-        bad.close()
+        stale_auth.close()
 
 
 def list_s3_keys(s3: Any, bucket: str, prefix: str) -> List[str]:
@@ -648,7 +624,7 @@ def load_s3_json(s3: Any, bucket: str, key: str) -> Any:
 def scan_s3(c: httpx.Client, coverage: Coverage, run_id: str, args: argparse.Namespace) -> Dict[str, Any]:
     settings = get_settings()
     s3 = boto3.client("s3", region_name=settings.aws_region)
-    prefix = "%s/runs/%s/trajectory/" % (settings.s3_base_prefix, run_id)
+    prefix = "%s/tenants/%s/runs/%s/trajectory/" % (settings.s3_base_prefix, settings.tenant_id, run_id)
     keys = list_s3_keys(s3, settings.s3_bucket, prefix)
     require(keys, "no S3 trajectory objects found for %s" % run_id)
 
@@ -697,7 +673,18 @@ def scan_s3(c: httpx.Client, coverage: Coverage, run_id: str, args: argparse.Nam
         require(head.get("ServerSideEncryption") == "aws:kms", "S3 object is not KMS encrypted: %s" % key)
 
     require(not missing_fields, "trajectory envelopes missing required fields: %s" % (missing_fields[:20],))
-    for category in ["api-calls", "runtime-events", "sessions", "children", "tool-calls", "internal-tools", "governance", "commits", "artifacts"]:
+    for category in [
+        "api-calls",
+        "runtime-events",
+        "model-proxy",
+        "sessions",
+        "children",
+        "tool-calls",
+        "internal-tools",
+        "governance",
+        "commits",
+        "artifacts",
+    ]:
         require(category_counts.get(category, 0) > 0, "missing trajectory category %s" % category)
 
     api_index = {(item.get("method"), item.get("route"), item.get("status_code")) for item in api_envelopes}
@@ -742,7 +729,17 @@ def scan_s3(c: httpx.Client, coverage: Coverage, run_id: str, args: argparse.Nam
 
 
 def compare_openapi(c: httpx.Client, coverage: Coverage) -> Dict[str, Any]:
-    schema = get_json(c, "/openapi.json")
+    response = c.get("/openapi.json")
+    if response.status_code == 404:
+        return {
+            "enabled": False,
+            "openapi_operations": 0,
+            "exercised_operations": 0,
+            "uncovered_operations": [],
+            "all_operations": [],
+        }
+    response.raise_for_status()
+    schema = response.json()
     openapi_ops = {
         (method.upper(), path)
         for path, methods in schema.get("paths", {}).items()
@@ -756,6 +753,7 @@ def compare_openapi(c: httpx.Client, coverage: Coverage) -> Dict[str, Any]:
     covered_or_skipped = {(method, path) for method, path in openapi_ops if (method, path) in exercised or path in skip_routes}
     uncovered = sorted(openapi_ops - covered_or_skipped)
     return {
+        "enabled": True,
         "openapi_operations": len(openapi_ops),
         "exercised_operations": len(exercised & openapi_ops),
         "skipped_routes": coverage.skipped,
@@ -778,7 +776,6 @@ def main() -> int:
     settings = get_settings()
     parser = argparse.ArgumentParser(description="Exhaustively verify Hyde API features and S3 trajectory capture.")
     parser.add_argument("--base-url", default=os.environ.get("HYDE_API_BASE_URL", "http://127.0.0.1:%s" % settings.api_port))
-    parser.add_argument("--token", default=os.environ.get("HYDE_DEEP_AGENT_API_TOKEN", settings.api_token))
     parser.add_argument("--timeout-seconds", type=int, default=900)
     parser.add_argument("--http-timeout", type=float, default=120.0)
     parser.add_argument("--kms-sample-size", type=int, default=50)

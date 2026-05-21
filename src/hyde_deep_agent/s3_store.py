@@ -71,8 +71,13 @@ class S3Store:
         body = "".join(json.dumps(row, default=_json_default) + "\n" for row in rows)
         return self.put_text(key, body, "application/x-ndjson")
 
+    def run_index_prefix(self) -> str:
+        return self.key("tenants", self.settings.tenant_id, "runs")
+
     def run_key(self, run_id: str, *parts: str) -> str:
-        return self.key("runs", run_id, *parts)
+        clean = [self.run_index_prefix(), run_id.strip("/")]
+        clean.extend(part.strip("/") for part in parts if part)
+        return "/".join(clean)
 
     def write_run_index(self, run_id: str, payload: Dict[str, Any]) -> str:
         payload = dict(payload)

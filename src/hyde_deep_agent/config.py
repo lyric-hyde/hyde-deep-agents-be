@@ -9,8 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 DEFAULT_REGION = "us-east-1"
-DEFAULT_BUCKET = "asr-podman-dev-241511115902-us-east-1"
-DEFAULT_RDS_SECRET_ID = "asr-podman-dev/rds/app"
+DEFAULT_BUCKET = ""
+DEFAULT_RDS_SECRET_ID = ""
 DEFAULT_BEDROCK_MODEL_ID = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
 DEFAULT_DATA_ROOT = "/home/ec2-user/data"
@@ -52,10 +52,8 @@ class Settings(BaseSettings):
     workspace_root: Path = Path("/tmp/hyde-deep-agent/workspace")
     runtime_host: str = "127.0.0.1"
     runtime_port: int = Field(default=4096, ge=1, le=65535)
-    runtime_password: str = "hyde-local-runtime"
     runtime_permission_profile: str = "yolo"
     control_plane_id: str = "default"
-    api_token: str = "hyde-local-admin"
     api_host: str = "0.0.0.0"
     api_port: int = Field(default=8080, ge=1, le=65535)
     max_workers: int = Field(default=4, ge=1, le=64)
@@ -69,9 +67,12 @@ class Settings(BaseSettings):
         aliases = {
             "DATA_ROOT": "HYDE_DEEP_AGENT_DATA_ROOT",
             "ASR_DATA_ROOT": "HYDE_DEEP_AGENT_DATA_ROOT",
+            "ASR_DATA_MOUNT": "HYDE_DEEP_AGENT_DATA_ROOT",
             "S3_BUCKET": "HYDE_DEEP_AGENT_S3_BUCKET",
+            "ASR_S3_BUCKET": "HYDE_DEEP_AGENT_S3_BUCKET",
             "AWS_REGION": "HYDE_DEEP_AGENT_AWS_REGION",
             "RDS_SECRET_ID": "HYDE_DEEP_AGENT_RDS_SECRET_ID",
+            "ASR_RDS_APP_SECRET": "HYDE_DEEP_AGENT_RDS_SECRET_ID",
             "BEDROCK_MODEL_ID": "HYDE_DEEP_AGENT_BEDROCK_MODEL_ID",
         }
         for source, target in aliases.items():

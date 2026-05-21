@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from hyde_deep_agent.config import (
     DEFAULT_BEDROCK_MODEL_ID,
@@ -15,6 +15,7 @@ from hyde_deep_agent.config import (
     DEFAULT_RDS_SECRET_ID,
     DEFAULT_TENANT_ID,
 )
+from hyde_deep_agent.runtime_security import validate_loopback_host
 
 
 def utcnow() -> datetime:
@@ -151,6 +152,11 @@ class RuntimeSpec(BaseModel):
     snapshot: bool = False
     autoupdate: bool = False
     config: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("host")
+    @classmethod
+    def host_must_be_loopback(cls, value: str) -> str:
+        return validate_loopback_host(value)
 
 
 class GovernancePolicy(BaseModel):

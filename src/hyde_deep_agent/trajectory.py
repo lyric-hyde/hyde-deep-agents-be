@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from hyde_deep_agent.api_models import ControlPlaneResource
 from hyde_deep_agent.config import Settings, get_settings
+from hyde_deep_agent.runtime_security import validate_runtime_base_url
 from hyde_deep_agent.s3_store import S3Store
 
 
@@ -346,15 +347,13 @@ class TrajectoryRecorder:
         self,
         *,
         base_url: str,
-        password: str,
         session_id: str,
         parent_session_id: Optional[str] = None,
         include_children: bool = True,
     ) -> Dict[str, Any]:
-        auth = ("opencode", password)
-        base = base_url.rstrip("/")
+        base = validate_runtime_base_url(base_url)
         snapshot: Dict[str, Any] = {"session_id": session_id, "captured_at": utcnow_iso(), "children": []}
-        with httpx.Client(auth=auth, timeout=60) as client:
+        with httpx.Client(timeout=60) as client:
             session = self._runtime_get(client, base, "/session/%s" % session_id)
             snapshot["session"] = session
             self.record(
@@ -450,7 +449,6 @@ class TrajectoryRecorder:
                         try:
                             self.snapshot_runtime_session(
                                 base_url=base,
-                                password=password,
                                 session_id=str(child_id),
                                 parent_session_id=session_id,
                                 include_children=False,
@@ -477,14 +475,13 @@ class TrajectoryRecorder:
         self,
         *,
         base_url: str,
-        password: str,
         runtime_id: str = "default",
     ) -> Tuple[threading.Event, threading.Thread]:
         stop_event = threading.Event()
 
         def worker() -> None:
-            auth = ("opencode", password)
-            endpoint = base_url.rstrip("/") + "/event"
+            base = validate_runtime_base_url(base_url)
+            endpoint = base + "/event"
             while not stop_event.is_set():
                 try:
                     self.record(
@@ -499,7 +496,7 @@ class TrajectoryRecorder:
                         redaction_state="metadata-only",
                     )
                     timeout = httpx.Timeout(connect=10, read=5, write=10, pool=10)
-                    with httpx.Client(auth=auth, timeout=timeout) as client:
+                    with httpx.Client(timeout=timeout) as client:
                         with client.stream("GET", endpoint) as response:
                             self.record_runtime_http(
                                 method="GET",
@@ -563,8 +560,9 @@ class TrajectoryRecorder:
 
     def _runtime_get(self, client: httpx.Client, base_url: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         started = time.perf_counter()
+        safe_base_url = validate_runtime_base_url(base_url)
         try:
-            response = client.get(base_url + path, params=params)
+            response = client.get(safe_base_url + path, params=params)
             duration_ms = (time.perf_counter() - started) * 1000
             payload = response.json() if response.content else None
             self.record_runtime_http(

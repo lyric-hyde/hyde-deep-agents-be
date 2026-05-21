@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Any, Dict
 
 from hyde_deep_agent.api_models import AgentSpec, ControlPlaneResource, SkillSpec
+from hyde_deep_agent.config import get_settings
+
+
+HYDE_BEDROCK_PROXY_PROVIDER = "hyde-bedrock-proxy"
 
 
 SKILL_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -67,11 +71,23 @@ def agent_permission_rules(profile: str, override: Any = None) -> Any:
     }
 
 
+def runtime_provider_id(provider_id: str) -> str:
+    return HYDE_BEDROCK_PROXY_PROVIDER if provider_id == "amazon-bedrock" else provider_id
+
+
+def runtime_model_name(model: Any) -> str:
+    return "%s/%s" % (runtime_provider_id(model.provider), model.model)
+
+
+def runtime_model_selector(model: Any) -> Dict[str, str]:
+    return {"providerID": runtime_provider_id(model.provider), "modelID": model.model}
+
+
 def agent_config(agent: AgentSpec, profile: str) -> Dict[str, Any]:
     config: Dict[str, Any] = {
         "description": agent.description,
         "mode": agent.mode.value,
-        "model": agent.model.opencode_model,
+        "model": runtime_model_name(agent.model),
         "temperature": agent.temperature,
         "prompt": agent.prompt,
         "permission": agent_permission_rules(profile, agent.permission.rules if agent.permission else None),
@@ -87,12 +103,20 @@ def agent_config(agent: AgentSpec, profile: str) -> Dict[str, Any]:
 
 
 def render_config(control_plane: ControlPlaneResource) -> Dict[str, Any]:
+    settings = get_settings()
     profile = control_plane.spec.runtime.permission_profile.value
     permission = permission_for_profile(profile)
     agents = {control_plane.spec.orchestrator.name: agent_config(control_plane.spec.orchestrator, profile)}
     for subagent in control_plane.spec.subagents:
         agents[subagent.name] = agent_config(subagent, profile)
-    model = control_plane.spec.orchestrator.model.opencode_model
+    model = runtime_model_name(control_plane.spec.orchestrator.model)
+    bedrock_models = {
+        item.model
+        for item in [control_plane.spec.orchestrator.model, *[subagent.model for subagent in control_plane.spec.subagents]]
+        if item.provider == "amazon-bedrock"
+    }
+    if control_plane.spec.aws.bedrock_model_id:
+        bedrock_models.add(control_plane.spec.aws.bedrock_model_id)
     commands = {
         "hyde-run": {
             "description": "Run the Hyde orchestrator over configured data sources",
@@ -141,10 +165,16 @@ def render_config(control_plane: ControlPlaneResource) -> Dict[str, Any]:
             "port": control_plane.spec.runtime.port,
         },
         "provider": {
-            "amazon-bedrock": {
+            HYDE_BEDROCK_PROXY_PROVIDER: {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Hyde Bedrock Proxy",
                 "options": {
-                    "region": control_plane.spec.aws.region,
-                }
+                    "baseURL": "http://127.0.0.1:%s/v1/model-proxy/openai" % settings.api_port,
+                },
+                "models": {
+                    bedrock_model: {"name": bedrock_model}
+                    for bedrock_model in sorted(bedrock_models or {control_plane.spec.orchestrator.model.model})
+                },
             }
         },
         "mcp": {},
@@ -159,7 +189,7 @@ def render_agent_file(path: Path, agent: AgentSpec, profile: str) -> None:
     frontmatter = {
         "description": agent.description,
         "mode": agent.mode.value,
-        "model": agent.model.opencode_model,
+        "model": runtime_model_name(agent.model),
         "temperature": agent.temperature,
         "steps": agent.steps,
         "hidden": agent.hidden,
@@ -301,7 +331,6 @@ def main() -> int:
         print("invalid json payload: %s" % exc, file=sys.stderr)
         return 2
     base_url = os.environ.get("HYDE_TOOL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-    token = os.environ.get("HYDE_TOOL_TOKEN") or os.environ.get("HYDE_API_TOKEN")
     run_id = os.environ.get("HYDE_RUN_ID")
     if run_id and isinstance(payload, dict):
         payload.setdefault("run_id", run_id)
@@ -312,9 +341,6 @@ def main() -> int:
         method="POST",
         headers={"content-type": "application/json"},
     )
-    if token:
-        request.add_header("authorization", "Bearer %s" % token)
-        request.add_header("x-hyde-tool-token", token)
     try:
         with urllib.request.urlopen(request, timeout=300) as response:
             print(response.read().decode("utf-8"))

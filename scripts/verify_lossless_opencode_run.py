@@ -22,8 +22,7 @@ from hyde_deep_agent.config import get_settings  # noqa: E402
 
 
 def client(args: argparse.Namespace) -> httpx.Client:
-    headers = {"authorization": "Bearer %s" % args.token} if args.token else {}
-    return httpx.Client(base_url=args.base_url.rstrip("/"), headers=headers, timeout=120)
+    return httpx.Client(base_url=args.base_url.rstrip("/"), timeout=120)
 
 
 def require(condition: bool, message: str) -> None:
@@ -121,7 +120,7 @@ def verify_api_surfaces(c: httpx.Client, run_id: str) -> Dict[str, Any]:
 def verify_s3(run_id: str) -> Dict[str, int]:
     settings = get_settings()
     s3 = boto3.client("s3", region_name=settings.aws_region)
-    prefix = "%s/runs/%s/trajectory/" % (settings.s3_base_prefix, run_id)
+    prefix = "%s/tenants/%s/runs/%s/trajectory/" % (settings.s3_base_prefix, settings.tenant_id, run_id)
     counts: Dict[str, int] = {}
     paginator = s3.get_paginator("list_objects_v2")
     keys: List[str] = []
@@ -155,7 +154,6 @@ def main() -> int:
     settings = get_settings()
     parser = argparse.ArgumentParser(description="Verify an OpenCode-orchestrated Hyde run with S3 lossless logs.")
     parser.add_argument("--base-url", default=os.environ.get("HYDE_API_BASE_URL", "http://127.0.0.1:%s" % settings.api_port))
-    parser.add_argument("--token", default=os.environ.get("HYDE_DEEP_AGENT_API_TOKEN", settings.api_token))
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--timeout-seconds", type=int, default=900)
     parser.add_argument("--dry-run", action="store_true")

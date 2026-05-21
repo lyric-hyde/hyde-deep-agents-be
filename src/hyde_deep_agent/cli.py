@@ -66,9 +66,9 @@ def cmd_backfill_trajectories(args: argparse.Namespace) -> None:
     settings = get_settings()
     s3 = S3Store(settings)
     run_ids = []
-    for key in s3.list_keys(s3.key("runs")):
+    for key in s3.list_keys(s3.run_index_prefix()):
         parts = key.split("/")
-        if len(parts) >= 3 and parts[-1] == "index.json":
+        if len(parts) >= 5 and parts[-1] == "index.json":
             run_ids.append(parts[-2])
     if args.limit:
         run_ids = run_ids[: args.limit]
@@ -87,7 +87,6 @@ def cmd_backfill_trajectories(args: argparse.Namespace) -> None:
             try:
                 recorder.snapshot_runtime_session(
                     base_url=runtime.url,
-                    password=settings.runtime_password,
                     session_id=session_id,
                     include_children=True,
                 )

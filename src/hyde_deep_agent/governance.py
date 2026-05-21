@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import unicodedata
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -38,6 +39,19 @@ def luhn_valid(candidate: str) -> bool:
     return checksum % 10 == 0
 
 
+def looks_like_timestamp(candidate: str) -> bool:
+    digits = re.sub(r"\D", "", candidate)
+    if len(digits) not in {8, 12, 14}:
+        return False
+    try:
+        year = int(digits[:4])
+        month = int(digits[4:6])
+        day = int(digits[6:8])
+    except ValueError:
+        return False
+    return 1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31
+
+
 def strictest(current: str, proposed: str) -> str:
     return proposed if ACTION_ORDER[proposed] > ACTION_ORDER[current] else current
 
@@ -71,6 +85,8 @@ def text_hits(text: str) -> Tuple[str, List[str], List[Dict[str, Any]]]:
                 }
             )
     for match in PAN_RE.finditer(text):
+        if looks_like_timestamp(match.group(0)):
+            continue
         if luhn_valid(match.group(0)):
             action = strictest(action, "block")
             if "PCI" not in tags:
@@ -83,6 +99,15 @@ def text_hits(text: str) -> Tuple[str, List[str], List[Dict[str, Any]]]:
                     "value": "[REDACTED_PCI]",
                 }
             )
+    compact = re.sub(r"(?:\s|\\[nrt]|\\u00a0)+", "", unicodedata.normalize("NFKC", text)).upper()
+    for tag, proposed_action, pattern in [
+        ("CRED", "block", AWS_KEY_RE),
+        ("CRED", "block", JWT_RE),
+    ]:
+        if pattern.search(compact) and tag not in tags:
+            action = strictest(action, proposed_action)
+            tags.append(tag)
+            redactions.append({"tag": tag, "start": 0, "end": len(text), "value": "[REDACTED_%s]" % tag})
     return action, tags, redactions
 
 
@@ -152,6 +177,7 @@ class GovernanceGate:
                 edge.to_key = key_map.get(edge.to_key, sanitize_string(edge.to_key))
                 edge.attributes = sanitize_value(edge.attributes)
             sanitized.policy_entries = sanitize_value(sanitized.policy_entries)
+            sanitized.proposed_tags = sanitize_value(sanitized.proposed_tags)
             sanitized.source_refs = sanitize_value(sanitized.source_refs)
         else:
             sanitized.nodes = []
