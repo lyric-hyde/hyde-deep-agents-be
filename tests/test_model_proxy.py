@@ -4,8 +4,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from hyde_deep_agent import api
 from hyde_deep_agent.api import is_loopback_client, require_loopback_client, runtime_model
 from hyde_deep_agent.api_models import ModelSelector
 from hyde_deep_agent.config import Settings
@@ -184,6 +186,40 @@ class ModelProxyTests(unittest.TestCase):
             runtime_model(ModelSelector(provider="amazon-bedrock", model="model-1")),
             {"providerID": HYDE_BEDROCK_PROXY_PROVIDER, "modelID": "model-1"},
         )
+
+    def test_model_proxy_does_not_expose_upstream_exception_text(self) -> None:
+        client = TestClient(api.app)
+        with (
+            patch.object(api, "is_loopback_client", return_value=True),
+            patch.object(api.BedrockOpenAIProxy, "chat_completion", side_effect=RuntimeError("secret stack detail")),
+        ):
+            response = client.post(
+                "/v1/model-proxy/openai/chat/completions",
+                json={"model": "model-1", "messages": [{"role": "user", "content": "hi"}]},
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["detail"], {"error": "upstream model proxy request failed"})
+        self.assertNotIn("secret stack detail", response.text)
+
+    def test_streaming_model_proxy_does_not_expose_upstream_exception_text(self) -> None:
+        def failing_stream():
+            raise RuntimeError("streaming secret stack detail")
+            yield {}
+
+        client = TestClient(api.app)
+        with (
+            patch.object(api, "is_loopback_client", return_value=True),
+            patch.object(api.BedrockOpenAIProxy, "chat_completion_stream", return_value=(failing_stream(), {})),
+        ):
+            response = client.post(
+                "/v1/model-proxy/openai/chat/completions",
+                json={"stream": True, "model": "model-1", "messages": [{"role": "user", "content": "hi"}]},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"error":"upstream model proxy request failed"', response.text)
+        self.assertNotIn("streaming secret stack detail", response.text)
 
 
 if __name__ == "__main__":
