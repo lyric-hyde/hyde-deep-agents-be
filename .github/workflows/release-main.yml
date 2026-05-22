@@ -83,16 +83,37 @@ jobs:
           test "$(docker exec hyde-deep-agent-release-smoke id -u)" != "0"
           test -z "$(docker exec hyde-deep-agent-release-smoke sh -c "find /app/src /app/protected -name '*.py' -print -quit 2>/dev/null")"
 
-      - name: Run OWASP ZAP baseline DAST
+      - name: Run OWASP ZAP OpenAPI DAST
         run: |
-          mkdir -p "${EVIDENCE_DIR}/dast"
+          install -d -m 0777 "${EVIDENCE_DIR}/dast"
+          uv run --python 3.11 python - <<'PY'
+          import json
+
+          from hyde_deep_agent.api import app
+
+          spec = app.openapi()
+          spec["servers"] = [{"url": "http://127.0.0.1:18080"}]
+          excluded_prefixes = ("/v1/internal/", "/v1/admin/", "/v1/model-proxy/")
+          spec["paths"] = {
+              path: value
+              for path, value in spec.get("paths", {}).items()
+              if not path.startswith(excluded_prefixes)
+          }
+          with open("security-evidence/2026-05-21/dast/openapi.json", "w", encoding="utf-8") as handle:
+              json.dump(spec, handle)
+          PY
           docker run --rm --network host \
             -v "${PWD}/${EVIDENCE_DIR}/dast:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
-            -t http://127.0.0.1:18080 \
-            -J zap-baseline.json \
-            -r zap-baseline.html \
-            -w zap-baseline.md || true
+            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            -f openapi \
+            -t /zap/wrk/openapi.json \
+            -J zap-openapi.json \
+            -r zap-openapi.html \
+            -w zap-openapi.md || true
+          test -s "${EVIDENCE_DIR}/dast/openapi.json"
+          test -s "${EVIDENCE_DIR}/dast/zap-openapi.json"
+          test -s "${EVIDENCE_DIR}/dast/zap-openapi.html"
+          test -s "${EVIDENCE_DIR}/dast/zap-openapi.md"
 
       - name: Prepare container evidence directory
         run: mkdir -p "${EVIDENCE_DIR}/container"
@@ -139,9 +160,10 @@ jobs:
           - container/trivy.json
           - container/trivy.txt
           - container/summary.md
-          - dast/zap-baseline.json
-          - dast/zap-baseline.html
-          - dast/zap-baseline.md
+          - dast/openapi.json
+          - dast/zap-openapi.json
+          - dast/zap-openapi.html
+          - dast/zap-openapi.md
 
           ## Remediation owners / ETAs
           Critical and High findings are owned by the Hyde platform engineering team. Items with available fixed versions should be remediated before release promotion or documented with an exception and customer-approved ETA.

@@ -27,7 +27,7 @@ Bedrock model: us.anthropic.claude-sonnet-4-5-20250929-v1:0
 Default tenant id: 00000000-0000-0000-0000-000000000001
 ```
 
-The API process uses the EC2 role through the AWS SDK. OpenCode must not receive static AWS keys, Hyde tokens, or runtime passwords. OpenCode reaches Bedrock through Hyde's loopback OpenAI-compatible model proxy. Non-health API routes require the caller to be in the API process loopback namespace or to present a configured admin token, so run live control-plane checks with `docker exec` unless you intentionally configure `HYDE_DEEP_AGENT_ADMIN_TOKEN`.
+The API process uses the EC2 role through the AWS SDK. OpenCode must not receive static AWS keys, Hyde tokens, or runtime passwords. OpenCode reaches Bedrock through Hyde's loopback OpenAI-compatible model proxy. The Control Plane API is intended for private-subnet access; internal tool, admin, and model-proxy routes remain loopback-only, so run those live checks with `docker exec`.
 
 Before starting, check the host:
 
