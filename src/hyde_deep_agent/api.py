@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import hmac
 import ipaddress
 import json
 import re
@@ -80,8 +79,6 @@ async def record_run_scoped_api_calls(request: Request, call_next: Any) -> Any:
         return await call_next(request)
     if request.url.path.startswith("/v1/model-proxy/"):
         return await call_next(request)
-    if not request_is_authorized(request):
-        return JSONResponse(status_code=403, content={"detail": "route requires loopback or admin authorization"})
     started = time.perf_counter()
     started_at = datetime_iso()
     content_length = request.headers.get("content-length")
@@ -294,24 +291,6 @@ def is_loopback_client(request: Request) -> bool:
 
 def safe_run_id_or_none(value: str) -> Optional[str]:
     return value if SAFE_RUN_ID_RE.match(value) else None
-
-
-def bearer_token(request: Request) -> Optional[str]:
-    authorization = request.headers.get("authorization") or ""
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() == "bearer" and token:
-        return token
-    return None
-
-
-def request_is_authorized(request: Request) -> bool:
-    if is_loopback_client(request):
-        return True
-    configured_token = get_settings().admin_token
-    if not configured_token:
-        return False
-    provided_token = request.headers.get("x-hyde-admin-token") or bearer_token(request)
-    return bool(provided_token and hmac.compare_digest(str(provided_token), str(configured_token)))
 
 
 def require_loopback_client(request: Request) -> None:
