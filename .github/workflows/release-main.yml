@@ -85,7 +85,7 @@ jobs:
 
       - name: Run OWASP ZAP baseline DAST
         run: |
-          mkdir -p "${EVIDENCE_DIR}/dast"
+          install -d -m 0777 "${EVIDENCE_DIR}/dast"
           docker run --rm --network host \
             -v "${PWD}/${EVIDENCE_DIR}/dast:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
@@ -93,6 +93,9 @@ jobs:
             -J zap-baseline.json \
             -r zap-baseline.html \
             -w zap-baseline.md || true
+          test -s "${EVIDENCE_DIR}/dast/zap-baseline.json"
+          test -s "${EVIDENCE_DIR}/dast/zap-baseline.html"
+          test -s "${EVIDENCE_DIR}/dast/zap-baseline.md"
 
       - name: Prepare container evidence directory
         run: mkdir -p "${EVIDENCE_DIR}/container"
