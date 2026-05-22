@@ -60,7 +60,6 @@ class Settings(BaseSettings):
     bedrock_max_tokens: int = Field(default=1200, ge=128, le=8192)
     bedrock_temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     opencode_command: str = "opencode"
-    admin_token: Optional[str] = Field(default=None, repr=False)
 
     @classmethod
     def load(cls) -> "Settings":
